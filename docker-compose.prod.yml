@@ -1,0 +1,89 @@
+# ==============================================================================
+# Docker Compose de Producción para VPS Linux (amd64)
+# Incluye: Caddy (HTTPS automático + SPA) + Backend Go + PostgreSQL 16 Persistente
+# ==============================================================================
+
+version: '3.8'
+
+services:
+  # 1. Base de Datos Central PostgreSQL 16
+  postgres:
+    image: postgres:16-alpine
+    container_name: pos_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pos_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Debe definir POSTGRES_PASSWORD en el archivo .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pos_db}
+    volumes:
+      - pos_postgres_data:/var/lib/postgresql/data
+    networks:
+      - pos_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pos_user} -d ${POSTGRES_DB:-pos_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # 2. Servidor de API REST y Sincronización en Go
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pos_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-pos_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pos_db}?sslmode=disable"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
+      DB_MAX_CONNS: "25"
+      DB_MIN_CONNS: "5"
+    volumes:
+      - pos_backend_data:/app/data
+    networks:
+      - pos_net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # 3. Servidor Web Caddy: HTTPS automático Let's Encrypt + Flutter Web SPA + Reverse Proxy
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: pos_caddy
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3 QUIC
+    environment:
+      DOMAIN: ${DOMAIN:?Debe definir DOMAIN en el archivo .env (ej. pos.tudominio.com)}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./client/build/web:/srv/web:ro
+      - pos_caddy_data:/data
+      - pos_caddy_config:/config
+    networks:
+      - pos_net
+
+networks:
+  pos_net:
+    driver: bridge
+
+volumes:
+  pos_postgres_data:
+    driver: local
+  pos_backend_data:
+    driver: local
+  pos_caddy_data:
+    driver: local
+  pos_caddy_config:
+    driver: local

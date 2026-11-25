@@ -330,6 +330,40 @@ class SaleRecord {
 
   }
 
+  SaleRecord copyWith({
+    String? id,
+    String? folioTicket,
+    double? total,
+    double? subtotal,
+    double? descuentoTotal,
+    double? ajusteRedondeo,
+    DateTime? fechaVenta,
+    String? estatus,
+    dynamic pagosDesglose,
+    String? clienteId,
+    String? clienteNombre,
+    String? corteCajaId,
+    String? cajero,
+    String? notasTicket,
+  }) {
+    return SaleRecord(
+      id: id ?? this.id,
+      folioTicket: folioTicket ?? this.folioTicket,
+      total: total ?? this.total,
+      subtotal: subtotal ?? this.subtotal,
+      descuentoTotal: descuentoTotal ?? this.descuentoTotal,
+      ajusteRedondeo: ajusteRedondeo ?? this.ajusteRedondeo,
+      fechaVenta: fechaVenta ?? this.fechaVenta,
+      estatus: estatus ?? this.estatus,
+      pagosDesglose: pagosDesglose ?? this.pagosDesglose,
+      clienteId: clienteId ?? this.clienteId,
+      clienteNombre: clienteNombre ?? this.clienteNombre,
+      corteCajaId: corteCajaId ?? this.corteCajaId,
+      cajero: cajero ?? this.cajero,
+      notasTicket: notasTicket ?? this.notasTicket,
+    );
+  }
+
 
 
 }

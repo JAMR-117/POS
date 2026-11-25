@@ -46,6 +46,8 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
   late TabController _tabController;
   final TextEditingController _cashCountedController = TextEditingController();
   final FocusNode _cashFocusNode = FocusNode();
+  final ScrollController _corteXScrollController = ScrollController();
+  final ScrollController _corteZScrollController = ScrollController();
 
   bool _isProcessing = false;
   bool _isLoadingSummary = true;
@@ -88,6 +90,8 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
     _tabController.dispose();
     _cashCountedController.dispose();
     _cashFocusNode.dispose();
+    _corteXScrollController.dispose();
+    _corteZScrollController.dispose();
     super.dispose();
   }
 
@@ -254,9 +258,11 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
 
   @override
   Widget build(BuildContext context) {
-    final screenSize = MediaQuery.sizeOf(context);
-    final dialogWidth = math.min(screenSize.width * 0.95, 760.0);
-    final dialogHeight = math.min(screenSize.height * 0.92, 640.0);
+    final mediaQuery = MediaQuery.of(context);
+    final availableHeight = mediaQuery.size.height - mediaQuery.viewInsets.bottom;
+    final availableWidth = mediaQuery.size.width - 32;
+    final dialogWidth = math.min(availableWidth, 760.0);
+    final dialogHeight = math.min(availableHeight * 0.92, 640.0);
 
     final summary = widget.shiftController.currentSummary;
     final activeShift = widget.shiftController.currentShift;
@@ -401,6 +407,8 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                                 color: Colors.grey.shade100,
                                 child: TabBar(
                                   controller: _tabController,
+                                  isScrollable: true,
+                                  tabAlignment: TabAlignment.start,
                                   labelColor: const Color(0xFF1F4E79),
                                   unselectedLabelColor: Colors.grey.shade600,
                                   indicatorColor: const Color(0xFF1F4E79),
@@ -481,8 +489,11 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
     final Map<String, double> deptos = summary.ventasPorDepartamento;
 
     return Scrollbar(
+      controller: _corteXScrollController,
       thumbVisibility: true,
       child: ListView(
+        controller: _corteXScrollController,
+        primary: false,
         padding: const EdgeInsets.all(16),
         children: [
           // 1. Dinero en Caja (Arqueo en Vivo)
@@ -500,9 +511,12 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                   children: [
                     Icon(Icons.monetization_on_outlined, color: Color(0xFF1B5E20), size: 18),
                     SizedBox(width: 6),
-                    Text(
-                      'DINERO EN CAJA (ARQUEO EN VIVO)',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1B5E20)),
+                    Expanded(
+                      child: Text(
+                        'DINERO EN CAJA (ARQUEO EN VIVO)',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1B5E20)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                 ),
@@ -515,13 +529,20 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
-                      'EFECTIVO ESPERADO EN CAJÓN:',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1B5E20)),
+                    const Expanded(
+                      child: Text(
+                        'EFECTIVO ESPERADO EN CAJÓN:',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1B5E20)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    Text(
-                      '\$${summary.totalEfectivoEsperado.toStringAsFixed(2)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFF1B5E20)),
+                    const SizedBox(width: 8),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '\$${summary.totalEfectivoEsperado.toStringAsFixed(2)}',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Color(0xFF1B5E20)),
+                      ),
                     ),
                   ],
                 ),
@@ -592,13 +613,20 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'GANANCIA ESTIMADA DEL TURNO:',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF4A148C)),
+                const Expanded(
+                  child: Text(
+                    'GANANCIA ESTIMADA DEL TURNO:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF4A148C)),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                Text(
-                  '\$${summary.gananciaEstimada.toStringAsFixed(2)}',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF4A148C)),
+                const SizedBox(width: 8),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    '\$${summary.gananciaEstimada.toStringAsFixed(2)}',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF4A148C)),
+                  ),
                 ),
               ],
             ),
@@ -613,7 +641,10 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
               padding: const EdgeInsets.symmetric(vertical: 12),
             ),
             icon: const Icon(Icons.print, size: 18),
-            label: const Text('🖨️ IMPRIMIR TICKET DE CORTE X (ARQUEO)', style: TextStyle(fontWeight: FontWeight.bold)),
+            label: const FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text('🖨️ IMPRIMIR TICKET DE CORTE X (ARQUEO)', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
             onPressed: _handlePrintCorteX,
           ),
         ],
@@ -681,8 +712,11 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
     }
 
     return Scrollbar(
+      controller: _corteZScrollController,
       thumbVisibility: true,
       child: SingleChildScrollView(
+        controller: _corteZScrollController,
+        primary: false,
         padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -697,13 +731,20 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'Efectivo Teórico Esperado en Cajón:',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0D47A1)),
+                  const Expanded(
+                    child: Text(
+                      'Efectivo Teórico Esperado en Cajón:',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0D47A1)),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  Text(
-                    '\$${summary.totalEfectivoEsperado.toStringAsFixed(2)}',
-                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0D47A1)),
+                  const SizedBox(width: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '\$${summary.totalEfectivoEsperado.toStringAsFixed(2)}',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF0D47A1)),
+                    ),
                   ),
                 ],
               ),
@@ -735,8 +776,18 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Resultado del Arqueo:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  Text(badgeText, style: TextStyle(color: badgeColor, fontWeight: FontWeight.bold, fontSize: 14)),
+                  const Expanded(
+                    child: Text(
+                      'Resultado del Arqueo:',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(badgeText, style: TextStyle(color: badgeColor, fontWeight: FontWeight.bold, fontSize: 13)),
+                  ),
                 ],
               ),
             ),
@@ -755,9 +806,12 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
-                  : const Text(
-                      '🔒 EJECUTAR CORTE Z Y CERRAR TURNO DEFINITIVAMENTE',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                  : const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '🔒 EJECUTAR CORTE Z Y CERRAR TURNO DEFINITIVAMENTE',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
                     ),
             ),
           ],
@@ -772,8 +826,18 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: TextStyle(fontSize: 12.5, fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
-          Text(val, style: TextStyle(fontSize: 13.5, fontWeight: isBold ? FontWeight.bold : FontWeight.w600)),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12.5, fontWeight: isBold ? FontWeight.bold : FontWeight.normal),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(val, style: TextStyle(fontSize: 13.5, fontWeight: isBold ? FontWeight.bold : FontWeight.w600)),
+          ),
         ],
       ),
     );

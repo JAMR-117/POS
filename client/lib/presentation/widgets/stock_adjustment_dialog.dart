@@ -117,17 +117,26 @@ class _StockAdjustmentDialogState extends State<StockAdjustmentDialog> {
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      actionsOverflowButtonSpacing: 8,
+      actionsOverflowAlignment: OverflowBarAlignment.end,
       title: const Row(
         children: [
           Icon(Icons.balance, color: Color(0xFF1F4E79)),
           SizedBox(width: 8),
-          Text('Ajuste y Merma Físico', style: TextStyle(fontWeight: FontWeight.bold)),
+          Flexible(
+            child: Text(
+              'Ajuste y Merma Físico',
+              style: TextStyle(fontWeight: FontWeight.bold),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
       content: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 420,
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
         ),
         child: SingleChildScrollView(
           child: Form(
@@ -142,8 +151,9 @@ class _StockAdjustmentDialogState extends State<StockAdjustmentDialog> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Stock Teórico (Sistema):', style: TextStyle(fontSize: 14)),
-                  Text(theoretical.toStringAsFixed(formatDecimals), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const Flexible(child: Text('Stock Teórico (Sistema):', style: TextStyle(fontSize: 14))),
+                  const SizedBox(width: 8),
+                  FittedBox(fit: BoxFit.scaleDown, child: Text(theoretical.toStringAsFixed(formatDecimals), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
                 ],
               ),
               const SizedBox(height: 16),
@@ -171,17 +181,19 @@ class _StockAdjustmentDialogState extends State<StockAdjustmentDialog> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text('Diferencia de Ajuste:', style: TextStyle(fontWeight: FontWeight.bold)),
-                    Text('$diffPrefix${_difference.toStringAsFixed(formatDecimals)}', style: TextStyle(color: diffColor, fontWeight: FontWeight.bold, fontSize: 16)),
+                    const Flexible(child: Text('Diferencia de Ajuste:', style: TextStyle(fontWeight: FontWeight.bold))),
+                    const SizedBox(width: 8),
+                    FittedBox(fit: BoxFit.scaleDown, child: Text('$diffPrefix${_difference.toStringAsFixed(formatDecimals)}', style: TextStyle(color: diffColor, fontWeight: FontWeight.bold, fontSize: 16))),
                   ],
                 ),
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Motivo de Ajuste *', border: OutlineInputBorder()),
                 initialValue: _selectedReason,
                 validator: (v) => (v == null || v.isEmpty) ? 'El motivo del ajuste es obligatorio' : null,
-                items: _motivos.map((m) => DropdownMenuItem(value: m, child: Text(m))).toList(),
+                items: _motivos.map((m) => DropdownMenuItem(value: m, child: Text(m, overflow: TextOverflow.ellipsis))).toList(),
                 onChanged: (val) => setState(() => _selectedReason = val),
               ),
             ],
@@ -190,13 +202,20 @@ class _StockAdjustmentDialogState extends State<StockAdjustmentDialog> {
       ),
     ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1F4E79), foregroundColor: Colors.white),
-          onPressed: _isProcessing ? null : _handleSave,
-          child: _isProcessing 
-            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) 
-            : const Text('Guardar Ajuste'),
+        Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1F4E79), foregroundColor: Colors.white),
+              onPressed: _isProcessing ? null : _handleSave,
+              child: _isProcessing 
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) 
+                : const Text('Guardar Ajuste'),
+            ),
+          ],
         ),
       ],
     );

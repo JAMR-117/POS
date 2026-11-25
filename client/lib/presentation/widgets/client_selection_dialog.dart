@@ -4,21 +4,25 @@ import '../../data/repositories/client_repository.dart';
 
 class ClientSelectionDialog extends StatefulWidget {
   final VoidCallback? onNavigateToClientsModule;
+  final ClientRepository? clientRepository;
 
   const ClientSelectionDialog({
     super.key,
     this.onNavigateToClientsModule,
+    this.clientRepository,
   });
 
   static Future<Cliente?> show(
     BuildContext context, {
     VoidCallback? onNavigateToClientsModule,
+    ClientRepository? clientRepository,
   }) {
     return showDialog<Cliente>(
       context: context,
       barrierDismissible: true,
       builder: (_) => ClientSelectionDialog(
         onNavigateToClientsModule: onNavigateToClientsModule,
+        clientRepository: clientRepository,
       ),
     );
   }
@@ -28,7 +32,7 @@ class ClientSelectionDialog extends StatefulWidget {
 }
 
 class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
-  final ClientRepository _repo = ClientRepository();
+  late final ClientRepository _repo;
   final TextEditingController _searchController = TextEditingController();
   List<Cliente> _clients = [];
   bool _isLoading = true;
@@ -44,6 +48,7 @@ class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
   @override
   void initState() {
     super.initState();
+    _repo = widget.clientRepository ?? ClientRepository();
     _loadClients();
   }
 
@@ -103,12 +108,16 @@ class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
                 Text('Nuevo Cliente Rápido', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
               ],
             ),
-            content: Form(
-              key: formKey,
-              child: SizedBox(
-                width: 380,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+            content: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 380,
+                maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
+              ),
+              child: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                   children: [
                     TextFormField(
                       controller: nombreCtrl,
@@ -164,7 +173,8 @@ class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
                 ),
               ),
             ),
-            actions: [
+          ),
+          actions: [
               TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -202,9 +212,10 @@ class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final screenSize = MediaQuery.sizeOf(context);
-    final dialogWidth = 520.0.clamp(320.0, screenSize.width * 0.95);
-    final dialogHeight = 540.0.clamp(380.0, screenSize.height * 0.85);
+    final mediaQuery = MediaQuery.of(context);
+    final availableHeight = mediaQuery.size.height - mediaQuery.viewInsets.bottom;
+    final dialogWidth = 520.0.clamp(320.0, mediaQuery.size.width * 0.95);
+    final dialogHeight = 540.0.clamp(280.0, availableHeight * 0.85);
 
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
@@ -422,15 +433,13 @@ class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
                                   ),
                                 ],
                               ),
-                              subtitle: Row(
+                              subtitle: Wrap(
+                                spacing: 8,
                                 children: [
                                   if (c.telefono != null && c.telefono!.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 8.0),
-                                      child: Text(
-                                        '📞 ${c.telefono}',
-                                        style: const TextStyle(fontSize: 11, color: Colors.black87),
-                                      ),
+                                    Text(
+                                      '📞 ${c.telefono}',
+                                      style: const TextStyle(fontSize: 11, color: Colors.black87),
                                     ),
                                   if (c.rfcODni != null && c.rfcODni!.isNotEmpty)
                                     Text(

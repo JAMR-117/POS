@@ -100,17 +100,26 @@ class _QuickProductFormDialogState extends State<QuickProductFormDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      actionsOverflowButtonSpacing: 8,
+      actionsOverflowAlignment: OverflowBarAlignment.end,
       title: const Row(
         children: [
           Icon(Icons.add_shopping_cart, color: Color(0xFF1F4E79)),
           SizedBox(width: 8),
-          Text('Alta Rápida de Producto', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+          Flexible(
+            child: Text(
+              'Alta Rápida de Producto',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
       content: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 460,
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
         ),
         child: SingleChildScrollView(
           child: Column(

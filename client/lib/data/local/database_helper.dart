@@ -14,7 +14,12 @@ class DatabaseHelper {
   static Database? _database;
   static int _movSeq = 0;
 
+  static void setTestDatabase(Database? db) {
+    _database = db;
+  }
+
   DatabaseHelper._init();
+  DatabaseHelper.internal();
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -148,7 +153,7 @@ class DatabaseHelper {
       '''CREATE TABLE IF NOT EXISTS usuarios (
           id TEXT PRIMARY KEY NOT NULL,
           nombre TEXT NOT NULL,
-          pin_acceso TEXT NOT NULL UNIQUE,
+          pin_acceso TEXT NOT NULL,
           rol TEXT NOT NULL CHECK (rol IN ('admin', 'cajero')),
           permisos TEXT,
           activo INTEGER NOT NULL DEFAULT 1 CHECK (activo IN (0, 1))

@@ -251,7 +251,7 @@ class _UnifiedPricingDialogState extends State<UnifiedPricingDialog> {
           content: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 520,
-              maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+              maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
             ),
             child: SingleChildScrollView(
               child: Column(
@@ -311,9 +311,13 @@ class _UnifiedPricingDialogState extends State<UnifiedPricingDialog> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        '2. Descuento Porcentual (%):',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF37474F)),
+                      const Flexible(
+                        child: Text(
+                          '2. Descuento Porcentual (%):',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF37474F)),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       if (_discountPercent > 0)
                         Container(
@@ -331,39 +335,43 @@ class _UnifiedPricingDialogState extends State<UnifiedPricingDialog> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      _buildDiscountChip(0.0, '0%'),
-                      const SizedBox(width: 6),
-                      _buildDiscountChip(5.0, '-5%'),
-                      const SizedBox(width: 6),
-                      _buildDiscountChip(10.0, '-10%'),
-                      const SizedBox(width: 6),
-                      _buildDiscountChip(15.0, '-15%'),
-                      const SizedBox(width: 6),
-                      _buildDiscountChip(20.0, '-20%'),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _customDiscountController,
-                          focusNode: _customDiscountFocusNode,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            hintText: '% manual',
-                            suffixText: '%',
-                            border: OutlineInputBorder(),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _buildDiscountChip(0.0, '0%'),
+                        const SizedBox(width: 6),
+                        _buildDiscountChip(5.0, '-5%'),
+                        const SizedBox(width: 6),
+                        _buildDiscountChip(10.0, '-10%'),
+                        const SizedBox(width: 6),
+                        _buildDiscountChip(15.0, '-15%'),
+                        const SizedBox(width: 6),
+                        _buildDiscountChip(20.0, '-20%'),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 90,
+                          child: TextField(
+                            controller: _customDiscountController,
+                            focusNode: _customDiscountFocusNode,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              hintText: '% manual',
+                              suffixText: '%',
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                            ),
+                            onChanged: (val) {
+                              final parsed = double.tryParse(val.trim()) ?? 0.0;
+                              setState(() {
+                                _discountPercent = parsed.clamp(0.0, 100.0);
+                              });
+                            },
                           ),
-                          onChanged: (val) {
-                            final parsed = double.tryParse(val.trim()) ?? 0.0;
-                            setState(() {
-                              _discountPercent = parsed.clamp(0.0, 100.0);
-                            });
-                          },
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
 
                   const SizedBox(height: 16),

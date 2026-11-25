@@ -180,21 +180,40 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
     }
   }
 
+  static const List<String> _defaultDepartmentOptions = [
+    'Servicios de Cerrajería',
+    'Residencial',
+    'Automotriz',
+    'Candados',
+    'General',
+  ];
+
   Future<void> _loadDepartments() async {
     try {
       final deptos = await widget.salesRepository.getDepartmentNames();
       if (!mounted) return;
+      final effective = <String>{
+        ...deptos,
+        if (widget.product.departamento.isNotEmpty) widget.product.departamento,
+        ..._defaultDepartmentOptions,
+      }.toList();
       setState(() {
-        _availableDepartments = deptos;
-        if (deptos.contains(widget.product.departamento)) {
+        _availableDepartments = effective;
+        if (effective.contains(widget.product.departamento)) {
           _customServiceDepartment = widget.product.departamento;
-        } else if (deptos.contains('Servicios de Cerrajería')) {
+        } else if (effective.contains('Servicios de Cerrajería')) {
           _customServiceDepartment = 'Servicios de Cerrajería';
-        } else if (deptos.isNotEmpty) {
-          _customServiceDepartment = deptos.first;
+        } else if (effective.isNotEmpty) {
+          _customServiceDepartment = effective.first;
         }
       });
-    } catch (_) {}
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _availableDepartments = List.from(_defaultDepartmentOptions);
+        _customServiceDepartment = _availableDepartments.first;
+      });
+    }
   }
 
   void _goToCustomServiceForm() {
@@ -246,7 +265,9 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final rand = (1000 + (timestamp % 9000)).toString();
     final serviceId = _customServiceIsPersistent ? 'SRV-$timestamp-$rand' : 'SRV-TEMP-$timestamp';
-    final depto = _customServiceIsPersistent ? _customServiceDepartment : widget.product.departamento;
+    final depto = _customServiceDepartment.trim().isNotEmpty
+        ? _customServiceDepartment.trim()
+        : (widget.product.departamento.isNotEmpty ? widget.product.departamento : 'General');
 
     final customService = Product(
       id: serviceId,
@@ -505,7 +526,7 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: 640,
-            maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+            maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.88,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -796,18 +817,23 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
                     backgroundColor: accentColor.withValues(alpha: 0.15),
                     child: Icon(icon, color: accentColor, size: 22),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: selected ? accentColor : Colors.blueGrey.shade50,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      badgeText,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: selected ? Colors.white : Colors.blueGrey.shade700,
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: selected ? accentColor : Colors.blueGrey.shade50,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        badgeText,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: selected ? Colors.white : Colors.blueGrey.shade700,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
                       ),
                     ),
                   ),
@@ -1206,105 +1232,113 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
   }
 
   Widget _buildFooterActions() {
+    Widget? backBtn;
+    if (_step == _ActionStep.selectServiceAndPrice) {
+      backBtn = TextButton.icon(
+        onPressed: () {
+          setState(() {
+            _step = _ActionStep.chooseMode;
+            _selectedMode = 0;
+          });
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _step1FocusNode.requestFocus();
+          });
+        },
+        icon: const Icon(Icons.arrow_back, size: 18),
+        label: const Text('Volver'),
+      );
+    } else if (_step == _ActionStep.confirmInsumoQuantity) {
+      backBtn = TextButton.icon(
+        onPressed: _goToStep2,
+        icon: const Icon(Icons.arrow_back, size: 18),
+        label: const Text('Editar Precio'),
+      );
+    } else if (_step == _ActionStep.customServiceForm) {
+      backBtn = TextButton.icon(
+        onPressed: () => setState(() => _step = _ActionStep.selectServiceAndPrice),
+        icon: const Icon(Icons.arrow_back, size: 18),
+        label: const Text('Volver'),
+      );
+    }
+
+    Widget mainAction;
+    if (_step == _ActionStep.chooseMode) {
+      mainAction = ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: _selectedMode == 0 ? const Color(0xFF2E7D32) : const Color(0xFF00838F),
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        ),
+        icon: Icon(_selectedMode == 0 ? Icons.check_circle_outline : Icons.arrow_forward),
+        label: Text(
+          _selectedMode == 0 ? 'Confirmar Producto [Enter]' : 'Elegir Servicio [Enter]',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        onPressed: _selectedMode == 0 ? _confirmDirectProduct : _goToStep2,
+      );
+    } else if (_step == _ActionStep.selectServiceAndPrice) {
+      mainAction = ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF00838F),
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        ),
+        icon: const Icon(Icons.check),
+        label: const Text('Confirmar Precio [Enter]', style: TextStyle(fontWeight: FontWeight.bold)),
+        onPressed: _applicableServices.isEmpty ? null : _goToStep3,
+      );
+    } else if (_step == _ActionStep.customServiceForm) {
+      mainAction = ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF2E7D32),
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        ),
+        icon: _savingCustomService
+            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+            : const Icon(Icons.check_circle),
+        label: const Text('Agregar al Ticket [Enter]', style: TextStyle(fontWeight: FontWeight.bold)),
+        onPressed: _savingCustomService ? null : _confirmCustomService,
+      );
+    } else {
+      mainAction = ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: const Color(0xFF2E7D32),
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        ),
+        icon: const Icon(Icons.add_shopping_cart),
+        label: const Text('Confirmar y Agregar [Enter]', style: TextStyle(fontWeight: FontWeight.bold)),
+        onPressed: _confirmServiceAndInsumo,
+      );
+    }
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: Colors.grey.shade50,
         border: Border(top: BorderSide(color: Colors.grey.shade200)),
         borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
       ),
-      child: Row(
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
         children: [
-          if (_step == _ActionStep.selectServiceAndPrice)
-            TextButton.icon(
-              onPressed: () {
-                setState(() {
-                  _step = _ActionStep.chooseMode;
-                  _selectedMode = 0;
-                });
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) _step1FocusNode.requestFocus();
-                });
-              },
-              icon: const Icon(Icons.arrow_back, size: 18),
-              label: const Text('Volver'),
-            )
-          else if (_step == _ActionStep.confirmInsumoQuantity)
-            TextButton.icon(
-              onPressed: _goToStep2,
-              icon: const Icon(Icons.arrow_back, size: 18),
-              label: const Text('Editar Precio'),
-            )
-          else if (_step == _ActionStep.customServiceForm)
-            TextButton.icon(
-              onPressed: () => setState(() => _step = _ActionStep.selectServiceAndPrice),
-              icon: const Icon(Icons.arrow_back, size: 18),
-              label: const Text('Volver a Servicios'),
-            ),
-          const Spacer(),
-          OutlinedButton(
-            onPressed: () => Navigator.of(context).pop(null),
-            child: const Text('Cancelar [Esc]'),
+          backBtn ?? const SizedBox.shrink(),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton(
+                onPressed: () => Navigator.of(context).pop(null),
+                child: const Text('Cancelar [Esc]'),
+              ),
+              mainAction,
+            ],
           ),
-          const SizedBox(width: 10),
-          if (_step == _ActionStep.chooseMode)
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _selectedMode == 0 ? const Color(0xFF2E7D32) : const Color(0xFF00838F),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              ),
-              icon: Icon(_selectedMode == 0 ? Icons.check_circle_outline : Icons.arrow_forward),
-              label: Text(
-                _selectedMode == 0 ? 'Confirmar Producto [Enter]' : 'Elegir Servicio [Enter]',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onPressed: _selectedMode == 0 ? _confirmDirectProduct : _goToStep2,
-            )
-          else if (_step == _ActionStep.selectServiceAndPrice)
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF00838F),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              ),
-              icon: const Icon(Icons.check),
-              label: const Text(
-                'Confirmar Precio [Enter]',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onPressed: _applicableServices.isEmpty ? null : _goToStep3,
-            )
-          else if (_step == _ActionStep.customServiceForm)
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF2E7D32),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              ),
-              icon: _savingCustomService
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.check_circle),
-              label: const Text(
-                'Agregar Servicio al Ticket [Enter]',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onPressed: _savingCustomService ? null : _confirmCustomService,
-            )
-          else
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF2E7D32),
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              ),
-              icon: const Icon(Icons.add_shopping_cart),
-              label: const Text(
-                'Confirmar y Agregar al Ticket [Enter]',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              onPressed: _confirmServiceAndInsumo,
-            ),
         ],
       ),
     );
@@ -1362,7 +1396,7 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
                 focusNode: _customServicePriceFocusNode,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
-                  labelText: 'Precio Publico *',
+                  labelText: 'Precio Público *',
                   prefixText: r'$ ',
                   border: OutlineInputBorder(),
                   isDense: true,
@@ -1475,6 +1509,28 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Text('Departamento a Asignar:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: const Key('custom_service_department_dropdown'),
+                initialValue: _availableDepartments.contains(_customServiceDepartment)
+                    ? _customServiceDepartment
+                    : (_availableDepartments.isNotEmpty ? _availableDepartments.first : null),
+                decoration: const InputDecoration(
+                  labelText: 'Departamento Asignado *',
+                  hintText: 'Selecciona departamento',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  prefixIcon: Icon(Icons.category_outlined, size: 20),
+                ),
+                items: _availableDepartments.map((d) {
+                  return DropdownMenuItem<String>(value: d, child: Text(d, style: const TextStyle(fontSize: 13)));
+                }).toList(),
+                onChanged: (val) {
+                  if (val != null) setState(() => _customServiceDepartment = val);
+                },
+              ),
+              const SizedBox(height: 14),
               const Text('Persistencia del Servicio:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               const SizedBox(height: 8),
               SegmentedButton<bool>(
@@ -1495,23 +1551,6 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
                   setState(() => _customServiceIsPersistent = setVal.first);
                 },
               ),
-              if (_customServiceIsPersistent) ...[
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: _availableDepartments.contains(_customServiceDepartment) ? _customServiceDepartment : null,
-                  decoration: const InputDecoration(
-                    labelText: 'Departamento a asignar',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  items: _availableDepartments.map((d) {
-                    return DropdownMenuItem<String>(value: d, child: Text(d, style: const TextStyle(fontSize: 13)));
-                  }).toList(),
-                  onChanged: (val) {
-                    if (val != null) setState(() => _customServiceDepartment = val);
-                  },
-                ),
-              ],
             ],
           ),
         ),

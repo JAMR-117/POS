@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../../core/config/api_config_service.dart';
 
 /// Nivel de criticidad para abastecimiento
 enum RiskLevel {
@@ -134,14 +135,19 @@ class VelocityCatalogItem {
 
 /// Cliente HTTP de bajo consumo para consultar endpoints analíticos
 class InventoryApiClient {
-  final String baseUrl;
+  String baseUrl;
   final http.Client _httpClient;
 
   InventoryApiClient({
     String? baseUrl,
     http.Client? httpClient,
-  })  : baseUrl = baseUrl ?? 'http://127.0.0.1:8080',
+  })  : baseUrl = baseUrl ?? ApiConfigService.instance.baseUrl,
         _httpClient = httpClient ?? http.Client();
+
+  /// Actualiza dinámicamente la URL base si cambia la configuración
+  void updateBaseUrl(String newUrl) {
+    baseUrl = newUrl;
+  }
 
   /// Obtiene alertas predictivas de escasez priorizadas por velocidad de venta
   Future<List<StockAlertItem>> fetchStockAlerts({

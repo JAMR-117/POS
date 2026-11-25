@@ -34,17 +34,19 @@ class _CommonArticleDialogState extends State<CommonArticleDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      actionsOverflowButtonSpacing: 8,
+      actionsOverflowAlignment: OverflowBarAlignment.end,
       title: const Row(
         children: [
           Icon(Icons.fastfood_outlined, color: Color(0xFF1F4E79)),
           SizedBox(width: 8),
-          Text('Artículo Común', style: TextStyle(fontWeight: FontWeight.bold)),
+          Flexible(child: Text('Artículo Común', style: TextStyle(fontWeight: FontWeight.bold))),
         ],
       ),
       content: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 340,
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
         ),
         child: SingleChildScrollView(
           child: Column(

@@ -24,22 +24,34 @@ class AdminAuthDialog extends StatefulWidget {
 
 class _AdminAuthDialogState extends State<AdminAuthDialog> {
   final TextEditingController _pinController = TextEditingController();
-  final UserRepository _userRepo = UserRepository();
+  late final UserRepository _userRepo;
   bool _isLoading = false;
   String? _error;
 
+  @override
+  void initState() {
+    super.initState();
+    _userRepo = widget.authController.userRepository;
+  }
+
   Future<void> _validatePin() async {
+    final pin = _pinController.text.trim();
+    if (pin.length < 4 || pin.length > 16) {
+      setState(() => _error = 'La contraseña debe tener entre 4 y 16 caracteres.');
+      return;
+    }
+
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
     try {
-      final user = await _userRepo.authenticateWithPin(_pinController.text);
+      final user = await _userRepo.authenticateWithPin(pin);
       if (user != null && user.rol == 'admin') {
         if (mounted) Navigator.pop(context, true);
       } else {
-        setState(() => _error = 'PIN incorrecto o usuario sin permisos de administrador.');
+        setState(() => _error = 'PIN/Contraseña incorrecta o usuario sin permisos de administrador.');
       }
     } catch (e) {
       setState(() => _error = 'Error: $e');
@@ -52,17 +64,25 @@ class _AdminAuthDialogState extends State<AdminAuthDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      actionsOverflowButtonSpacing: 8,
+      actionsOverflowAlignment: OverflowBarAlignment.end,
       title: const Row(
         children: [
           Icon(Icons.security, color: Color(0xFFD32F2F)),
           SizedBox(width: 8),
-          Text('Autorización Requerida'),
+          Flexible(
+            child: Text(
+              'Autorización Requerida',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
       content: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 360,
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
         ),
         child: SingleChildScrollView(
           child: Column(
@@ -79,11 +99,13 @@ class _AdminAuthDialogState extends State<AdminAuthDialog> {
             controller: _pinController,
             obscureText: true,
             autofocus: true,
-            keyboardType: TextInputType.number,
-            maxLength: 6,
+            maxLength: 16,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 24, letterSpacing: 8),
-            decoration: const InputDecoration(border: OutlineInputBorder()),
+            style: const TextStyle(fontSize: 20, letterSpacing: 4),
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              hintText: '4 a 16 caracteres',
+            ),
             onSubmitted: (_) => _validatePin(),
           ),
         ],

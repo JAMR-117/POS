@@ -400,8 +400,11 @@ class _QuoteDialogState extends State<QuoteDialog> {
     final fechaStr = DateFormat('dd/MM/yyyy HH:mm').format(now);
     final folio = 'COT-${now.millisecondsSinceEpoch.toString().safeSub(7)}';
 
-    final dialogWidth = 620.0.clamp(360.0, MediaQuery.sizeOf(context).width * 0.95);
-    final dialogHeight = 680.0.clamp(480.0, MediaQuery.sizeOf(context).height * 0.88);
+    final mediaQuery = MediaQuery.of(context);
+    final availableHeight = mediaQuery.size.height - mediaQuery.viewInsets.bottom;
+    final availableWidth = (mediaQuery.size.width - 32.0).clamp(280.0, double.infinity);
+    final dialogWidth = 620.0.clamp(280.0, availableWidth);
+    final dialogHeight = 680.0.clamp(280.0, availableHeight * 0.88);
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -451,34 +454,47 @@ class _QuoteDialogState extends State<QuoteDialog> {
                       ),
                     ),
                   ),
-                  // Switch Modo Prueba Factura (Compacto)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          '🧾 Factura (Prueba)',
-                          style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(width: 4),
-                        Transform.scale(
-                          scale: 0.75,
-                          child: Switch(
-                            value: _mostrarComoFactura,
-                            activeTrackColor: const Color(0xFF64B5F6),
-                            thumbColor: WidgetStateProperty.all(Colors.white),
-                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            onChanged: (val) => setState(() => _mostrarComoFactura = val),
+                  // Switch Modo Prueba Factura (Compacto y responsivo)
+                  if (dialogWidth >= 480)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            '🧾 Factura (Prueba)',
+                            style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
                           ),
+                          const SizedBox(width: 4),
+                          Transform.scale(
+                            scale: 0.75,
+                            child: Switch(
+                              value: _mostrarComoFactura,
+                              activeTrackColor: const Color(0xFF64B5F6),
+                              thumbColor: WidgetStateProperty.all(Colors.white),
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              onChanged: (val) => setState(() => _mostrarComoFactura = val),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Tooltip(
+                      message: _mostrarComoFactura ? 'Cambiar a Cotización' : 'Cambiar a Factura',
+                      child: IconButton(
+                        icon: Icon(
+                          _mostrarComoFactura ? Icons.receipt_long : Icons.request_quote_outlined,
+                          color: const Color(0xFFFFD54F),
+                          size: 20,
                         ),
-                      ],
+                        onPressed: () => setState(() => _mostrarComoFactura = !_mostrarComoFactura),
+                      ),
                     ),
-                  ),
                   const SizedBox(width: 8),
                   IconButton(
                     icon: const Icon(Icons.close, color: Colors.white, size: 20),
@@ -641,7 +657,7 @@ class _QuoteDialogState extends State<QuoteDialog> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Folio: $folio', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+              Flexible(child: Text('Folio: $folio', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), maxLines: 1, overflow: TextOverflow.ellipsis)),
               Text(fechaStr, style: const TextStyle(color: Colors.black54, fontSize: 13)),
             ],
           ),

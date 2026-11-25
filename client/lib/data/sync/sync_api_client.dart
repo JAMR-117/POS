@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import '../../core/config/api_config_service.dart';
 import 'sync_models.dart';
 
 class SyncApiException implements Exception {
@@ -13,15 +14,21 @@ class SyncApiException implements Exception {
 }
 
 class SyncApiClient {
-  final String baseUrl;
+  String baseUrl;
   final http.Client _client;
   final Duration timeout;
 
   SyncApiClient({
-    required this.baseUrl,
+    String? baseUrl,
     http.Client? client,
     this.timeout = const Duration(seconds: 5), // Fail-fast estricto
-  }) : _client = client ?? http.Client();
+  })  : baseUrl = baseUrl ?? ApiConfigService.instance.baseUrl,
+        _client = client ?? http.Client();
+
+  /// Actualiza dinámicamente la URL base si cambia la configuración
+  void updateBaseUrl(String newUrl) {
+    baseUrl = newUrl;
+  }
 
   /// Despacha un lote de eventos al backend central en Go (/api/v1/sync)
   Future<SyncBatchResponse> sendBatch(List<SyncEvent> events) async {

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"pos-backend/internal/printer"
 	"pos-backend/internal/store"
 	"pos-backend/internal/sync"
+	"pos-backend/migrations"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -26,10 +28,11 @@ import (
 )
 
 type Config struct {
-	Port         string
-	DatabaseURL  string
-	PoolMaxConns int32
-	PoolMinConns int32
+	Port           string
+	DatabaseURL    string
+	AllowedOrigins string
+	PoolMaxConns   int32
+	PoolMinConns   int32
 }
 
 func loadConfig() Config {
@@ -43,6 +46,11 @@ func loadConfig() Config {
 		dbURL = "postgres://postgres:postgres@localhost:5432/pos_db?sslmode=disable"
 	}
 
+	allowedOrigins := os.Getenv("ALLOWED_ORIGINS")
+	if allowedOrigins == "" {
+		allowedOrigins = "*"
+	}
+
 	maxConns, _ := strconv.Atoi(os.Getenv("DB_MAX_CONNS"))
 	if maxConns <= 0 {
 		maxConns = 25
@@ -54,10 +62,11 @@ func loadConfig() Config {
 	}
 
 	return Config{
-		Port:         port,
-		DatabaseURL:  dbURL,
-		PoolMaxConns: int32(maxConns),
-		PoolMinConns: int32(minConns),
+		Port:           port,
+		DatabaseURL:    dbURL,
+		AllowedOrigins: allowedOrigins,
+		PoolMaxConns:   int32(maxConns),
+		PoolMinConns:   int32(minConns),
 	}
 }
 
@@ -89,22 +98,55 @@ func initDBPool(ctx context.Context, cfg Config) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// corsMiddleware asegura que cualquier petición Web (localhost, Brave, Chrome) sea admitida sin bloqueo
-func corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
-		w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Terminal-Id, Origin, X-Requested-With")
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Type")
-		w.Header().Set("Access-Control-Max-Age", "86400")
-
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
-			return
+// createCORSMiddleware asegura que cualquier petición Web (localhost, dominio o subdominio configurado) sea admitida sin bloqueo
+func createCORSMiddleware(allowedOrigins string) func(http.Handler) http.Handler {
+	var originsList []string
+	isWildcard := true
+	if allowedOrigins != "" && allowedOrigins != "*" {
+		isWildcard = false
+		for _, o := range strings.Split(allowedOrigins, ",") {
+			trimmed := strings.TrimSpace(o)
+			if trimmed != "" {
+				originsList = append(originsList, trimmed)
+			}
 		}
+	}
 
-		next.ServeHTTP(w, r)
-	})
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			origin := r.Header.Get("Origin")
+
+			if isWildcard || origin == "" {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			} else {
+				allowed := false
+				for _, o := range originsList {
+					if strings.EqualFold(o, origin) || o == "*" {
+						allowed = true
+						break
+					}
+				}
+				if allowed {
+					w.Header().Set("Access-Control-Allow-Origin", origin)
+				} else {
+					// Fallback permisivo para compatibilidad
+					w.Header().Set("Access-Control-Allow-Origin", "*")
+				}
+			}
+
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH")
+			w.Header().Set("Access-Control-Allow-Headers", "Accept, Authorization, Content-Type, X-Terminal-Id, Origin, X-Requested-With")
+			w.Header().Set("Access-Control-Expose-Headers", "Content-Length, Content-Type")
+			w.Header().Set("Access-Control-Max-Age", "86400")
+
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func main() {
@@ -136,6 +178,11 @@ func main() {
 	} else {
 		defer dbPool.Close()
 		log.Println("[INFO] Conexión a PostgreSQL establecida con éxito.")
+
+		// Ejecutar migraciones automáticas y asegurar tienda matriz SUC-001
+		if err := migrations.RunMigrations(rootCtx, dbPool); err != nil {
+			log.Printf("[ERROR] Falla al ejecutar migraciones automáticas en PostgreSQL: %v", err)
+		}
 	}
 
 	// 3. Inicialización de Capas de Negocio
@@ -155,7 +202,7 @@ func main() {
 	// 4. Router Chi y Middlewares
 	r := chi.NewRouter()
 
-	r.Use(corsMiddleware)
+	r.Use(createCORSMiddleware(cfg.AllowedOrigins))
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Logger)

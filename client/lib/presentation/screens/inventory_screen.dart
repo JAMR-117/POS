@@ -33,6 +33,8 @@ class InventoryScreen extends StatefulWidget {
   final String? tiendaId;
   final int initialTabIndex;
   final bool showAppBar;
+  final ProductRepository? productRepository;
+  final DatabaseHelper? dbHelper;
 
   const InventoryScreen({
     super.key,
@@ -41,6 +43,8 @@ class InventoryScreen extends StatefulWidget {
     this.tiendaId,
     this.initialTabIndex = 0,
     this.showAppBar = true,
+    this.productRepository,
+    this.dbHelper,
   });
 
   @override
@@ -49,7 +53,8 @@ class InventoryScreen extends StatefulWidget {
 
 class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  final ProductRepository _productRepo = ProductRepository();
+  late final ProductRepository _productRepo;
+  late final DatabaseHelper _dbHelper;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
@@ -107,6 +112,8 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
   @override
   void initState() {
     super.initState();
+    _productRepo = widget.productRepository ?? ProductRepository();
+    _dbHelper = widget.dbHelper ?? DatabaseHelper.instance;
     _tabController = TabController(
       length: 4,
       vsync: this,
@@ -165,14 +172,14 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
   }
 
   Future<void> _loadSyncMetadata() async {
-    final meta = await DatabaseHelper.instance.getMetadata('last_inventory_sync_at');
+    final meta = await _dbHelper.getMetadata('last_inventory_sync_at');
     if (mounted) setState(() => _lastSyncTimestamp = meta);
   }
 
   Future<void> _loadKardex() async {
     setState(() => _isLoadingKardex = true);
     try {
-      final movs = await DatabaseHelper.instance.getInventoryMovements(limit: 200);
+      final movs = await _dbHelper.getInventoryMovements(limit: 200);
       if (mounted) setState(() => _kardexMovements = movs);
     } catch (_) {}
     if (mounted) setState(() => _isLoadingKardex = false);
@@ -242,7 +249,7 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
     try {
       await widget.apiClient.fetchVelocityCatalog(limit: 5, tiendaId: widget.tiendaId);
       final nowIso = DateTime.now().toUtc().toIso8601String();
-      await DatabaseHelper.instance.setMetadata('last_inventory_sync_at', nowIso);
+      await _dbHelper.setMetadata('last_inventory_sync_at', nowIso);
 
       if (mounted) {
         setState(() {
@@ -295,10 +302,17 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
         backgroundColor: const Color(0xFF1F4E79),
         foregroundColor: Colors.white,
         title: const Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Icon(Icons.inventory_2_outlined, size: 22),
             SizedBox(width: 8),
-            Text('Gestión Profesional de Inventario', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            Flexible(
+              child: Text(
+                'Gestión Profesional de Inventario',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
         bottom: TabBar(
@@ -307,6 +321,8 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
           unselectedLabelColor: Colors.white70,
           indicatorColor: const Color(0xFFFFB74D),
           indicatorWeight: 3,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
           tabs: const [
             Tab(icon: Icon(Icons.inventory_2), text: 'Catálogo Maestro'),
             Tab(icon: Icon(Icons.local_shipping), text: 'Recepción de Mercancía'),
@@ -525,8 +541,20 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: const Color(0xFFCFD8DC)),
       ),
-      child: Column(
-        children: [
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isMobile = constraints.maxWidth < 600;
+          if (isMobile) {
+            return _buildMobileCatalogCards();
+          }
+          final tableWidth = constraints.maxWidth < 850 ? 850.0 : constraints.maxWidth;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableWidth,
+              height: constraints.maxHeight,
+              child: Column(
+                children: [
           // Cabecera Limpia de la Tabla
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -748,12 +776,175 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
           ),
         ],
       ),
+    ),
+  );
+        },
+      ),
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // MODAL BOTTOM SHEET INSPECTOR PARA TABLETS / PANTALLAS COMPACTAS (< 950px)
-  // ---------------------------------------------------------------------------
+  Widget _buildMobileCatalogCards() {
+    return ListView.separated(
+      controller: _scrollController,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      itemCount: _products.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final prod = _products[index];
+        final isSelected = _selectedProduct?.id == prod.id;
+        final isService = prod.esServicio;
+        final isLowStock = !isService && prod.stockActual <= prod.stockMinimo;
+
+        return Card(
+          elevation: isSelected ? 3 : 1,
+          color: isSelected ? const Color(0xFFE3F2FD) : Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(
+              color: isSelected ? const Color(0xFF1F4E79) : const Color(0xFFCFD8DC),
+              width: isSelected ? 1.5 : 1.0,
+            ),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => _openInspectorBottomSheet(prod),
+            child: Padding(
+              padding: const EdgeInsets.all(12.0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1F4E79).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          prod.sku ?? prod.codigoBarras ?? 'S/C',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF1F4E79)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          prod.nombre,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '\$${prod.precioVenta.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF2E7D32),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (prod.departamento.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: Colors.blueGrey.shade50,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                          child: Text(
+                            prod.departamento,
+                            style: TextStyle(fontSize: 10, color: Colors.blueGrey.shade800),
+                          ),
+                        ),
+                      if (prod.ubicacion != null && prod.ubicacion!.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                          margin: const EdgeInsets.only(right: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF3E0),
+                            borderRadius: BorderRadius.circular(3),
+                            border: Border.all(color: const Color(0xFFFFB74D)),
+                          ),
+                          child: Text(
+                            '📍 ${prod.ubicacion}',
+                            style: const TextStyle(fontSize: 10, color: Color(0xFFE65100), fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: isService
+                              ? Colors.purple.shade50
+                              : (isLowStock ? const Color(0xFFFFEBEE) : const Color(0xFFE8F5E9)),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: isService
+                                ? Colors.purple.shade200
+                                : (isLowStock ? Colors.red.shade300 : const Color(0xFFA5D6A7)),
+                          ),
+                        ),
+                        child: Text(
+                          isService ? 'SERVICIO' : 'Stock: ${prod.stockActual.toStringAsFixed(prod.esAGranel ? 2 : 0)}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: isService
+                                ? Colors.purple.shade800
+                                : (isLowStock ? Colors.red.shade800 : const Color(0xFF1B5E20)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                          foregroundColor: const Color(0xFF1F4E79),
+                        ),
+                        icon: const Icon(Icons.info_outline, size: 18),
+                        label: const Text('Detalle', style: TextStyle(fontSize: 12)),
+                        onPressed: () => _openInspectorBottomSheet(prod),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                        icon: const Icon(Icons.edit, size: 20, color: Color(0xFF1F4E79)),
+                        tooltip: 'Editar Producto',
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ProductFormScreen(
+                                repository: _productRepo,
+                                productToEdit: prod,
+                              ),
+                            ),
+                          );
+                          _loadLocalCatalog();
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
   void _openInspectorBottomSheet(Product prod) {
     showModalBottomSheet(
       context: context,
@@ -1038,7 +1229,14 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(fontSize: 12, fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 12, fontWeight: isBold ? FontWeight.bold : FontWeight.normal),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
         Text(value, style: TextStyle(fontSize: 12, fontWeight: isBold ? FontWeight.bold : FontWeight.w600, color: color)),
       ],
     );
@@ -1343,30 +1541,34 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
               elevation: 2,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Text('Partidas: ${_receptionList.length}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                        const SizedBox(width: 24),
-                        Text('Piezas Totales: ${totalPiezas.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1F4E79))),
-                        const SizedBox(width: 24),
-                        Text('Total Factura: \$${totalCompra.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF2E7D32))),
-                      ],
-                    ),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2E7D32),
-                        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Text('Partidas: ${_receptionList.length}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                          const SizedBox(width: 24),
+                          Text('Piezas Totales: ${totalPiezas.toStringAsFixed(0)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1F4E79))),
+                          const SizedBox(width: 24),
+                          Text('Total Factura: \$${totalCompra.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF2E7D32))),
+                        ],
                       ),
-                      icon: _isProcessingReceipt
-                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                          : const Icon(Icons.check_circle_outline, color: Colors.white),
-                      label: const Text('Confirmar Entrada de Mercancía', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                      onPressed: _isProcessingReceipt ? null : _confirmGoodsReceipt,
-                    ),
-                  ],
+                      const SizedBox(width: 24),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF2E7D32),
+                          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                        ),
+                        icon: _isProcessingReceipt
+                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.check_circle_outline, color: Colors.white),
+                        label: const Text('Confirmar Entrada de Mercancía', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+                        onPressed: _isProcessingReceipt ? null : _confirmGoodsReceipt,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1444,35 +1646,38 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
             elevation: 1,
             child: Padding(
               padding: const EdgeInsets.all(12.0),
-              child: Row(
-                children: [
-                  const Icon(Icons.location_on, color: Color(0xFF1F4E79), size: 20),
-                  const SizedBox(width: 8),
-                  const Text('Filtrar por Gaveta / Tablero: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(width: 8),
-                  DropdownButton<String>(
-                    value: _locations.contains(_auditLocationFilter) ? _auditLocationFilter : 'Todas',
-                    items: _locations.map((loc) => DropdownMenuItem(value: loc, child: Text(loc))).toList(),
-                    onChanged: (val) {
-                      if (val != null) setState(() => _auditLocationFilter = val);
-                    },
-                  ),
-                  const SizedBox(width: 24),
-                  const Text('Departamento: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                  const SizedBox(width: 8),
-                  DropdownButton<String>(
-                    value: _departamentos.contains(_auditDeptoFilter) ? _auditDeptoFilter : 'Todos',
-                    items: _departamentos.map((dep) => DropdownMenuItem(value: dep, child: Text(dep))).toList(),
-                    onChanged: (val) {
-                      if (val != null) setState(() => _auditDeptoFilter = val);
-                    },
-                  ),
-                  const Spacer(),
-                  Text(
-                    'Artículos en esta gaveta: ${auditFilteredProducts.length}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
-                  ),
-                ],
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    const Icon(Icons.location_on, color: Color(0xFF1F4E79), size: 20),
+                    const SizedBox(width: 8),
+                    const Text('Filtrar por Gaveta / Tablero: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(width: 8),
+                    DropdownButton<String>(
+                      value: _locations.contains(_auditLocationFilter) ? _auditLocationFilter : 'Todas',
+                      items: _locations.map((loc) => DropdownMenuItem(value: loc, child: Text(loc))).toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _auditLocationFilter = val);
+                      },
+                    ),
+                    const SizedBox(width: 24),
+                    const Text('Departamento: ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(width: 8),
+                    DropdownButton<String>(
+                      value: _departamentos.contains(_auditDeptoFilter) ? _auditDeptoFilter : 'Todos',
+                      items: _departamentos.map((dep) => DropdownMenuItem(value: dep, child: Text(dep))).toList(),
+                      onChanged: (val) {
+                        if (val != null) setState(() => _auditDeptoFilter = val);
+                      },
+                    ),
+                    const SizedBox(width: 24),
+                    Text(
+                      'Artículos en esta gaveta: ${auditFilteredProducts.length}',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -2058,24 +2263,29 @@ class _InventoryScreenState extends State<InventoryScreen> with SingleTickerProv
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            children: [
-              Text('Artículos: $totalProds', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-              const SizedBox(width: 16),
-              Text('Piezas en Almacén: ${totalPiezas.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13, color: Color(0xFF1F4E79), fontWeight: FontWeight.bold)),
-              const SizedBox(width: 16),
-              if (bajoStockCount > 0)
-                Text('⚠️ Bajo Mínimo: $bajoStockCount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.orange.shade900)),
-            ],
-          ),
-          Text(
-            'Última sinc: ${_formatTimestamp(_lastSyncTimestamp)}',
-            style: const TextStyle(fontSize: 11, color: Colors.grey),
-          ),
-        ],
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Artículos: $totalProds', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const SizedBox(width: 16),
+                Text('Piezas en Almacén: ${totalPiezas.toStringAsFixed(0)}', style: const TextStyle(fontSize: 13, color: Color(0xFF1F4E79), fontWeight: FontWeight.bold)),
+                const SizedBox(width: 16),
+                if (bajoStockCount > 0)
+                  Text('⚠️ Bajo Mínimo: $bajoStockCount', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.orange.shade900)),
+              ],
+            ),
+            const SizedBox(width: 24),
+            Text(
+              'Última sinc: ${_formatTimestamp(_lastSyncTimestamp)}',
+              style: const TextStyle(fontSize: 11, color: Colors.grey),
+            ),
+          ],
+        ),
       ),
     );
   }

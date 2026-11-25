@@ -338,18 +338,24 @@ class SaleDetailItem {
   }
 }
 
-/// Representa una venta aparcada / en espera con nombre identificador
+/// Representa una venta aparcada / en espera con nombre identificador y cliente asignado
 class HeldSale {
   final String id;
   final String alias;
   final List<SaleDetailItem> items;
   final DateTime heldAt;
+  final String clientId;
+  final String clientName;
+  final String clientTier;
 
   HeldSale({
     required this.id,
     required this.alias,
     required this.items,
     required this.heldAt,
+    this.clientId = 'PUBLICO-GRAL',
+    this.clientName = 'Público en General',
+    this.clientTier = 'Público',
   });
 }
 
@@ -507,6 +513,38 @@ class Cliente {
       'tarifa_preferencial': tarifaPreferencial,
       'activo': activo ? 1 : 0,
     };
+  }
+
+  Cliente copyWith({
+    String? id,
+    String? nombre,
+    String? rfcODni,
+    String? regimenFiscal,
+    String? usoCfdi,
+    String? codigoPostal,
+    String? correo,
+    String? telefono,
+    String? direccion,
+    double? limiteCredito,
+    double? saldoDeudor,
+    String? tarifaPreferencial,
+    bool? activo,
+  }) {
+    return Cliente(
+      id: id ?? this.id,
+      nombre: nombre ?? this.nombre,
+      rfcODni: rfcODni ?? this.rfcODni,
+      regimenFiscal: regimenFiscal ?? this.regimenFiscal,
+      usoCfdi: usoCfdi ?? this.usoCfdi,
+      codigoPostal: codigoPostal ?? this.codigoPostal,
+      correo: correo ?? this.correo,
+      telefono: telefono ?? this.telefono,
+      direccion: direccion ?? this.direccion,
+      limiteCredito: limiteCredito ?? this.limiteCredito,
+      saldoDeudor: saldoDeudor ?? this.saldoDeudor,
+      tarifaPreferencial: tarifaPreferencial ?? this.tarifaPreferencial,
+      activo: activo ?? this.activo,
+    );
   }
 }
 

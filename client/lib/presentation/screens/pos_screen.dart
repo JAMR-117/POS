@@ -14,6 +14,7 @@ import '../../data/inventory/inventory_api_client.dart';
 import '../../data/hardware/printer_service.dart';
 import '../../data/hardware/esc_pos_ticket_builder.dart';
 import '../../data/repositories/product_repository.dart';
+import '../../data/repositories/user_repository.dart';
 
 // Controladores
 import '../controllers/cart_controller.dart';
@@ -23,7 +24,6 @@ import '../controllers/auth_controller.dart';
 
 // Pantallas y Widgets
 import 'inventory_screen.dart';
-import 'login_screen.dart';
 import 'sales_history_screen.dart';
 import 'clients_screen.dart';
 import 'settings_screen.dart';
@@ -74,6 +74,8 @@ class PosScreen extends StatefulWidget {
   final AuthController authController;
   final String usuarioId;
   final String nombreNegocio;
+  final DatabaseHelper? dbHelper;
+  final UserRepository? userRepository;
 
   const PosScreen({
     super.key,
@@ -86,6 +88,8 @@ class PosScreen extends StatefulWidget {
     required this.authController,
     this.usuarioId = 'cajero-principal',
     this.nombreNegocio = 'CERRAJERÍA Y ELECTRÓNICA AUTOMOTRIZ',
+    this.dbHelper,
+    this.userRepository,
   });
 
   @override
@@ -93,7 +97,9 @@ class PosScreen extends StatefulWidget {
 }
 
 class _PosScreenState extends State<PosScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   int _activeModuleIndex = 0; // 0: Ventas (F1), 1: Clientes (F2), 2: Productos (F3), 3: Inventario (F4), 4: Historial (F10), 5: Configuración
+  final Set<int> _loadedModules = {0}; // Carga diferida (lazy load) para evitar bloqueos SQLite concurrentes en inicio
   String _currentBusinessName = 'CARprog';
   String _currentBusinessSubtitle = 'Cerrajería y Electrónica';
   String? _currentLogoBase64;
@@ -158,7 +164,7 @@ class _PosScreenState extends State<PosScreen> {
 
   Future<void> _loadBusinessBranding() async {
     try {
-      final config = await DatabaseHelper.instance.getAllConfig();
+      final config = await (widget.dbHelper ?? DatabaseHelper.instance).getAllConfig();
       final prefs = await SharedPreferences.getInstance();
       if (mounted) {
         setState(() {
@@ -182,7 +188,18 @@ class _PosScreenState extends State<PosScreen> {
 
   void _switchModule(int index) {
     if (_activeModuleIndex == index) return;
+    if (index == 5 && !widget.authController.canAccessSettings) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Se requieren permisos de Administrador para acceder a Configuración.'),
+          backgroundColor: Color(0xFFC62828),
+          duration: Duration(seconds: 3),
+        ),
+      );
+      return;
+    }
     setState(() {
+      _loadedModules.add(index);
       _activeModuleIndex = index;
     });
     if (index == 0) {
@@ -800,59 +817,221 @@ class _PosScreenState extends State<PosScreen> {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        title: Row(
-          children: [
-            const Icon(Icons.pause_circle_outline, color: Color(0xFFE65100)),
-            const SizedBox(width: 8),
-            Text('Tickets en Espera [F7] (${held.length})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 520,
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.75,
-          ),
-          child: ListView.separated(
-            itemCount: held.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
-            itemBuilder: (c, idx) {
-              final sale = held[idx];
-              final total = sale.items.fold<double>(0.0, (acc, it) => acc + it.totalLinea);
-              return ListTile(
-                dense: true,
-                leading: CircleAvatar(
-                  backgroundColor: const Color(0xFFE65100).withValues(alpha: 0.15),
-                  child: Text('${idx + 1}', style: const TextStyle(color: Color(0xFFE65100), fontWeight: FontWeight.bold)),
-                ),
-                title: Text(
-                  sale.alias,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                subtitle: Text(
-                  '${sale.items.length} artículos | Pausado: ${sale.heldAt.hour.toString().padLeft(2, '0')}:${sale.heldAt.minute.toString().padLeft(2, '0')}',
-                  style: const TextStyle(fontSize: 12),
-                ),
-                trailing: Text(
-                  '\$${total.toStringAsFixed(2)}',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF2E7D32)),
-                ),
-                onTap: () {
-                  widget.cartController.resumeSale(idx);
-                  Navigator.of(ctx).pop();
-                  _refocusSearch();
-                },
+      builder: (ctx) => Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        child: SizedBox(
+          width: 580,
+          child: AnimatedBuilder(
+            animation: widget.cartController,
+            builder: (ctx, _) {
+              final heldList = widget.cartController.heldSales;
+              if (heldList.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.check_circle_outline, color: Colors.green, size: 48),
+                      const SizedBox(height: 12),
+                      const Text('No hay tickets en espera', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 8),
+                      const Text('Todos los tickets aparcados han sido atendidos o descartados.', textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () => Navigator.of(ctx).pop(),
+                        child: const Text('Cerrar'),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFE65100),
+                      borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.pause_circle_outline, color: Colors.white, size: 24),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Tickets en Espera [F7] (${heldList.length})',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, color: Colors.white, size: 20),
+                          tooltip: 'Cerrar [ESC]',
+                          onPressed: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(ctx).height * 0.65,
+                    ),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      itemCount: heldList.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (c, idx) {
+                        final sale = heldList[idx];
+                        final total = sale.items.fold<double>(0.0, (acc, it) => acc + it.totalLinea);
+                        return ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                          leading: CircleAvatar(
+                            radius: 18,
+                            backgroundColor: const Color(0xFFE65100).withValues(alpha: 0.15),
+                            child: Text(
+                              '${idx + 1}',
+                              style: const TextStyle(
+                                color: Color(0xFFE65100),
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                          title: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  sale.alias,
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '\$${total.toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                  color: Color(0xFF2E7D32),
+                                ),
+                              ),
+                            ],
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 4.0),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.access_time, size: 13, color: Colors.blueGrey),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Pausado: ${sale.heldAt.hour.toString().padLeft(2, '0')}:${sale.heldAt.minute.toString().padLeft(2, '0')}',
+                                  style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                                ),
+                                const SizedBox(width: 10),
+                                const Icon(Icons.person_outline, size: 13, color: Colors.blueGrey),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    '${sale.clientName} (${sale.clientTier}) · ${sale.items.length} arts.',
+                                    style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF1F4E79),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  elevation: 0,
+                                ),
+                                icon: const Icon(Icons.play_arrow, size: 16),
+                                label: const Text('Reanudar', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                                onPressed: () {
+                                  widget.cartController.resumeSale(idx);
+                                  Navigator.of(ctx).pop();
+                                  _refocusSearch();
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 20),
+                                tooltip: 'Descartar ticket en espera',
+                                onPressed: () async {
+                                  final confirm = await showDialog<bool>(
+                                    context: ctx,
+                                    builder: (confirmCtx) => AlertDialog(
+                                      title: const Text('¿Descartar Ticket?'),
+                                      content: Text('Se eliminará "${sale.alias}" con ${sale.items.length} artículos por \$${total.toStringAsFixed(2)}. Esta acción no se puede deshacer.'),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () => Navigator.of(confirmCtx).pop(false),
+                                          child: const Text('Conservar'),
+                                        ),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: Colors.red,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          onPressed: () => Navigator.of(confirmCtx).pop(true),
+                                          child: const Text('Descartar'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirm == true) {
+                                    widget.cartController.discardHeldSale(idx);
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          onTap: () {
+                            widget.cartController.resumeSale(idx);
+                            Navigator.of(ctx).pop();
+                            _refocusSearch();
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade50,
+                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
+                      border: Border(top: BorderSide(color: Colors.grey.shade200)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          icon: const Icon(Icons.close, size: 18),
+                          label: const Text('Cerrar [ESC]'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               );
             },
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cerrar [ESC]'),
-          ),
-        ],
       ),
     ).then((_) => _refocusSearch());
   }
@@ -901,13 +1080,9 @@ class _PosScreenState extends State<PosScreen> {
 
   void _handleLogout() {
     widget.authController.logout();
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => LoginScreen(
-          authController: widget.authController,
-        ),
-      ),
-    );
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
   }
 
   @override
@@ -1009,54 +1184,70 @@ class _PosScreenState extends State<PosScreen> {
             return KeyEventResult.ignored;
           },
           child: Scaffold(
+            key: _scaffoldKey,
+            drawer: _buildAppDrawer(),
             backgroundColor: const Color(0xFFECEFF1),
             body: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  final isMobile = constraints.maxWidth < 600;
                   final isWide = constraints.maxWidth >= 900;
                   return Column(
                     children: [
                       // Barra Superior de Módulos (App Shell estilo Eleventa Modernizado)
-                      _buildTopAppShellBar(),
+                      _buildTopAppShellBar(isMobile: isMobile),
                       Expanded(
                         child: IndexedStack(
                           index: _activeModuleIndex,
                           children: [
                             // 0: Ventas (F1)
-                            _buildVentasWorkspace(isWide, constraints),
+                            _buildVentasWorkspace(isWide, isMobile, constraints),
                             // 1: Clientes (F2)
-                            ClientsScreen(
-                              shiftController: widget.shiftController,
-                              showAppBar: false,
-                            ),
+                            _loadedModules.contains(1)
+                                ? ClientsScreen(
+                                    shiftController: widget.shiftController,
+                                    showAppBar: false,
+                                  )
+                                : const SizedBox.shrink(),
                             // 2: Productos (F3)
-                            InventoryScreen(
-                              apiClient: widget.inventoryApiClient,
-                              authController: widget.authController,
-                              initialTabIndex: 0,
-                              showAppBar: false,
-                            ),
+                            _loadedModules.contains(2)
+                                ? InventoryScreen(
+                                    apiClient: widget.inventoryApiClient,
+                                    authController: widget.authController,
+                                    initialTabIndex: 0,
+                                    showAppBar: false,
+                                  )
+                                : const SizedBox.shrink(),
                             // 3: Inventario (F4)
-                            InventoryScreen(
-                              apiClient: widget.inventoryApiClient,
-                              authController: widget.authController,
-                              initialTabIndex: 1,
-                              showAppBar: false,
-                            ),
+                            _loadedModules.contains(3)
+                                ? InventoryScreen(
+                                    apiClient: widget.inventoryApiClient,
+                                    authController: widget.authController,
+                                    initialTabIndex: 1,
+                                    showAppBar: false,
+                                  )
+                                : const SizedBox.shrink(),
                             // 4: Historial / Facturas
-                            SalesHistoryScreen(
-                              authController: widget.authController,
-                              printerService: widget.printerService,
-                              activeShiftId: widget.shiftController.activeShiftId,
-                              showAppBar: false,
-                            ),
+                            _loadedModules.contains(4)
+                                ? SalesHistoryScreen(
+                                    authController: widget.authController,
+                                    printerService: widget.printerService,
+                                    activeShiftId: widget.shiftController.activeShiftId,
+                                    showAppBar: false,
+                                  )
+                                : const SizedBox.shrink(),
                             // 5: Configuración
-                            SettingsScreen(
-                              printerService: widget.printerService,
-                              cartController: widget.cartController,
-                              showAppBar: false,
-                              onSettingsSaved: _loadBusinessBranding,
-                            ),
+                            _loadedModules.contains(5)
+                                ? SettingsScreen(
+                                    authController: widget.authController,
+                                    printerService: widget.printerService,
+                                    cartController: widget.cartController,
+                                    showAppBar: false,
+                                    onSettingsSaved: _loadBusinessBranding,
+                                    dbHelper: widget.dbHelper,
+                                    userRepository: widget.userRepository,
+                                  )
+                                : const SizedBox.shrink(),
                           ],
                         ),
                       ),
@@ -1071,7 +1262,10 @@ class _PosScreenState extends State<PosScreen> {
     );
   }
 
-  Widget _buildVentasWorkspace(bool isWide, BoxConstraints constraints) {
+  Widget _buildVentasWorkspace(bool isWide, bool isMobile, BoxConstraints constraints) {
+    if (isMobile) {
+      return _buildMobileVentasWorkspace();
+    }
     return Column(
       children: [
         _buildHeaderBar(),
@@ -1103,152 +1297,229 @@ class _PosScreenState extends State<PosScreen> {
   // ---------------------------------------------------------------------------
   // BARRA SUPERIOR DE MÓDULOS PRINCIPALES (APP SHELL ESTILO ELEVENTA)
   // ---------------------------------------------------------------------------
-  Widget _buildTopAppShellBar() {
-    return Container(
-      height: 52,
-      color: const Color(0xFF1F4E79),
-      padding: const EdgeInsets.symmetric(horizontal: 12.0),
-      child: Row(
-        children: [
-          // Logo + Nombre y Leyenda del Negocio (a la izquierda, compacto)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_currentLogoBase64 != null && _currentLogoBase64!.isNotEmpty)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: Image.memory(
-                    base64Decode(_currentLogoBase64!),
-                    width: 30,
-                    height: 30,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 22),
-                  ),
-                )
-              else
-                const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 22),
-              const SizedBox(width: 8),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _currentBusinessName,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 13,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  Text(
-                    _currentBusinessSubtitle,
-                    style: const TextStyle(
-                      color: Color(0xFFFFB74D),
-                      fontSize: 10,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(width: 14),
-          const VerticalDivider(color: Colors.white24, indent: 12, endIndent: 12),
-          const SizedBox(width: 6),
-
-          // Pestañas Principales (Ventas, Productos, Historial, Configuración, Corte)
-          // Protegido con SingleChildScrollView para garantizar que JAMÁS se oculte Configuración
-          Flexible(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _buildModuleNavButton(
-                    index: 0,
-                    icon: Icons.shopping_cart_outlined,
-                    label: 'F1 Ventas',
-                  ),
-                  const SizedBox(width: 4),
-                  _buildModuleNavButton(
-                    index: 2,
-                    icon: Icons.sell_outlined,
-                    label: 'F3 Productos',
-                  ),
-                  const SizedBox(width: 4),
-                  _buildModuleNavButton(
-                    index: 4,
-                    icon: Icons.receipt_long_outlined,
-                    label: 'Historial',
-                  ),
-                  const SizedBox(width: 4),
-                  _buildModuleNavButton(
-                    index: 5,
-                    icon: Icons.settings_outlined,
-                    label: 'Configuración',
-                  ),
-                  const SizedBox(width: 4),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFFFFB74D),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                    ),
-                    icon: const Icon(Icons.monetization_on_outlined, size: 16),
-                    label: const Text(
-                      '🧮 Corte',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                    ),
-                    onPressed: _openShiftCutModal,
-                  ),
-                ],
+  Widget _buildTopAppShellBar({bool isMobile = false}) {
+    if (isMobile) {
+      return Container(
+        height: 52,
+        color: const Color(0xFF1F4E79),
+        padding: const EdgeInsets.symmetric(horizontal: 4.0),
+        child: Row(
+          children: [
+            Builder(
+              builder: (ctx) => IconButton(
+                icon: const Icon(Icons.menu, color: Colors.white, size: 24),
+                tooltip: 'Menú de navegación',
+                onPressed: () {
+                  if (_scaffoldKey.currentState != null) {
+                    _scaffoldKey.currentState!.openDrawer();
+                  } else {
+                    Scaffold.of(ctx).openDrawer();
+                  }
+                },
               ),
             ),
-          ),
-
-          // Indicadores del Extremo Derecho
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Usuario activo (👤 Sesión: Nombre sin redundancias)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(4),
+            if (_currentLogoBase64 != null && _currentLogoBase64!.isNotEmpty)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: Image.memory(
+                  base64Decode(_currentLogoBase64!),
+                  width: 26,
+                  height: 26,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 20),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.person, size: 15, color: Colors.white70),
-                    const SizedBox(width: 5),
-                    Text(
-                      widget.authController.currentUser?.nombre ?? widget.usuarioId,
-                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                  ],
+              )
+            else
+              const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _currentBusinessName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                  letterSpacing: 0.5,
                 ),
               ),
-              const SizedBox(width: 8),
+            ),
+            SyncStatusBadge(syncWorker: widget.syncWorker),
+            IconButton(
+              icon: const Icon(Icons.lock_outline, color: Color(0xFFFF8A80), size: 20),
+              tooltip: 'Bloquear Terminal / Salir',
+              onPressed: _handleLogout,
+            ),
+          ],
+        ),
+      );
+    }
 
-              // Alertas Predictivas
-              StockAlertsButton(alertsController: widget.alertsController),
-              const SizedBox(width: 8),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 950;
 
-              // Sincronización Outbox
-              SyncStatusBadge(syncWorker: widget.syncWorker),
-              const SizedBox(width: 8),
+        return Container(
+          height: 52,
+          color: const Color(0xFF1F4E79),
+          padding: const EdgeInsets.symmetric(horizontal: 12.0),
+          child: Row(
+            children: [
+              // Logo + Nombre y Leyenda del Negocio (a la izquierda, compacto)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_currentLogoBase64 != null && _currentLogoBase64!.isNotEmpty)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: Image.memory(
+                        base64Decode(_currentLogoBase64!),
+                        width: 30,
+                        height: 30,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 22),
+                      ),
+                    )
+                  else
+                    const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 22),
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: isCompact ? 140 : 250),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _currentBusinessName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                        if (!isCompact)
+                          Text(
+                            _currentBusinessSubtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFFFFB74D),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 10),
+              const VerticalDivider(color: Colors.white24, indent: 12, endIndent: 12),
+              const SizedBox(width: 6),
 
-              // Bloqueo / Salir
-              IconButton(
-                icon: const Icon(Icons.lock_outline, color: Color(0xFFFF8A80), size: 20),
-                tooltip: 'Bloquear Terminal / Salir',
-                onPressed: _handleLogout,
+              // Pestañas Principales (Ventas, Productos, Historial, Configuración, Corte)
+              // Protegido con SingleChildScrollView para garantizar que JAMÁS se oculte Configuración
+              Flexible(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _buildModuleNavButton(
+                        index: 0,
+                        icon: Icons.shopping_cart_outlined,
+                        label: 'F1 Ventas',
+                      ),
+                      const SizedBox(width: 4),
+                      _buildModuleNavButton(
+                        index: 2,
+                        icon: Icons.sell_outlined,
+                        label: 'F3 Productos',
+                      ),
+                      const SizedBox(width: 4),
+                      _buildModuleNavButton(
+                        index: 4,
+                        icon: Icons.receipt_long_outlined,
+                        label: 'Historial',
+                      ),
+                      const SizedBox(width: 4),
+                      _buildModuleNavButton(
+                        index: 5,
+                        icon: Icons.settings_outlined,
+                        label: 'Configuración',
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFFFFB74D),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        ),
+                        icon: const Icon(Icons.monetization_on_outlined, size: 16),
+                        label: const Text(
+                          '🧮 Corte',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        onPressed: _openShiftCutModal,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Indicadores del Extremo Derecho
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Usuario activo (👤 Sesión: Nombre sin redundancias)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.person, size: 15, color: Colors.white70),
+                        const SizedBox(width: 5),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: isCompact ? 90 : 160),
+                          child: Text(
+                            widget.authController.currentUser?.nombre ?? widget.usuarioId,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+
+                  // Alertas Predictivas
+                  StockAlertsButton(alertsController: widget.alertsController),
+                  const SizedBox(width: 6),
+
+                  // Sincronización Outbox
+                  SyncStatusBadge(syncWorker: widget.syncWorker),
+                  const SizedBox(width: 4),
+
+                  // Bloqueo / Salir
+                  IconButton(
+                    icon: const Icon(Icons.lock_outline, color: Color(0xFFFF8A80), size: 20),
+                    tooltip: 'Bloquear Terminal / Salir',
+                    onPressed: _handleLogout,
+                  ),
+                ],
               ),
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -1258,6 +1529,7 @@ class _PosScreenState extends State<PosScreen> {
     required String label,
   }) {
     final isSelected = _activeModuleIndex == index;
+    final isLocked = index == 5 && !widget.authController.canAccessSettings;
     return Material(
       color: isSelected ? Colors.white : Colors.transparent,
       borderRadius: BorderRadius.circular(6),
@@ -1270,9 +1542,11 @@ class _PosScreenState extends State<PosScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                icon,
+                isLocked ? Icons.lock_outline : icon,
                 size: 18,
-                color: isSelected ? const Color(0xFF1F4E79) : Colors.white,
+                color: isSelected
+                    ? const Color(0xFF1F4E79)
+                    : (isLocked ? Colors.white54 : Colors.white),
               ),
               const SizedBox(width: 6),
               Text(
@@ -1280,7 +1554,9 @@ class _PosScreenState extends State<PosScreen> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
-                  color: isSelected ? const Color(0xFF1F4E79) : Colors.white,
+                  color: isSelected
+                      ? const Color(0xFF1F4E79)
+                      : (isLocked ? Colors.white54 : Colors.white),
                 ),
               ),
             ],
@@ -1294,119 +1570,115 @@ class _PosScreenState extends State<PosScreen> {
   // BARRA DE VENTAS DESATURADA (F1 VENTAS)
   // ---------------------------------------------------------------------------
   Widget _buildHeaderBar() {
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 10.0),
-      child: Row(
-        children: [
-          // 1. Botón Limpio de Cliente asignado al ticket actual (Público en General)
-          AnimatedBuilder(
-            animation: widget.cartController,
-            builder: (context, _) {
-              final isPublic = widget.cartController.selectedClientId == 'PUBLICO-GRAL';
-              final tier = widget.cartController.selectedClientTier;
-              final isSpecialTier = tier != 'Público';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 1150;
 
-              return ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 240, minWidth: 150),
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: isPublic ? Colors.white : const Color(0xFFE8F5E9),
-                    foregroundColor: const Color(0xFF1F4E79),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    side: BorderSide(
-                      color: isPublic ? const Color(0xFFCFD8DC) : const Color(0xFF2E7D32),
-                      width: isPublic ? 1.0 : 1.5,
-                    ),
-                    elevation: 0,
+        Widget clientButton = AnimatedBuilder(
+          animation: widget.cartController,
+          builder: (context, _) {
+            final isPublic = widget.cartController.selectedClientId == 'PUBLICO-GRAL';
+            final tier = widget.cartController.selectedClientTier;
+            final isSpecialTier = tier != 'Público';
+
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: isCompact ? 140 : 160, minWidth: 90),
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: isPublic ? Colors.white : const Color(0xFFE8F5E9),
+                  foregroundColor: const Color(0xFF1F4E79),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                  side: BorderSide(
+                    color: isPublic ? const Color(0xFFCFD8DC) : const Color(0xFF2E7D32),
+                    width: isPublic ? 1.0 : 1.5,
                   ),
-                  onPressed: () async {
-                    final selectedClient = await ClientSelectionDialog.show(
-                      context,
-                      onNavigateToClientsModule: () {
-                        setState(() => _activeModuleIndex = 1);
-                      },
-                    );
-                    if (!mounted) return;
-                    if (selectedClient != null) {
-                      widget.cartController.setClient(
-                        selectedClient.id,
-                        selectedClient.nombre,
-                        tier: selectedClient.tarifaPreferencial,
-                      );
-                    }
-                    await Future.delayed(const Duration(milliseconds: 100));
-                    if (mounted) _refocusSearch();
-                  },
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        isPublic ? Icons.storefront : Icons.person,
-                        size: 18,
-                        color: isPublic ? const Color(0xFF1F4E79) : const Color(0xFF2E7D32),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              widget.cartController.selectedClientName,
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (isSpecialTier)
-                              Text(
-                                'Tarifa: $tier',
-                                style: const TextStyle(fontSize: 10, color: Color(0xFF0D47A1), fontWeight: FontWeight.bold),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(Icons.arrow_drop_down, size: 18, color: Colors.blueGrey),
-                    ],
-                  ),
+                  elevation: 0,
                 ),
-              );
-            },
-          ),
-          const SizedBox(width: 12),
-
-          // 2. Barra de Búsqueda / Escáner amplia y cómoda
-          Expanded(
-            child: TextField(
-              controller: _searchController,
-              focusNode: _searchFocusNode,
-              textInputAction: TextInputAction.go,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: 'Clave/SKU, Barra, Nombre o con % (ej. %jetta, %phillips)... [F1]',
-                prefixIcon: const Icon(Icons.search, color: Color(0xFF1F4E79)),
-                border: const OutlineInputBorder(),
-                filled: true,
-                fillColor: const Color(0xFFF9FAFB),
-                suffixIcon: _searchController.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 18),
-                        onPressed: () {
-                          _searchController.clear();
-                          _refocusSearch();
-                        },
-                      )
-                    : null,
+                onPressed: () async {
+                  final selectedClient = await ClientSelectionDialog.show(
+                    context,
+                    onNavigateToClientsModule: () {
+                      _switchModule(1);
+                    },
+                  );
+                  if (!mounted) return;
+                  if (selectedClient != null) {
+                    widget.cartController.setClient(
+                      selectedClient.id,
+                      selectedClient.nombre,
+                      tier: selectedClient.tarifaPreferencial,
+                    );
+                  }
+                  await Future.delayed(const Duration(milliseconds: 100));
+                  if (mounted) _refocusSearch();
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isPublic ? Icons.storefront : Icons.person,
+                      size: 18,
+                      color: isPublic ? const Color(0xFF1F4E79) : const Color(0xFF2E7D32),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.cartController.selectedClientName,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (isSpecialTier)
+                            Text(
+                              'Tarifa: $tier',
+                              style: const TextStyle(fontSize: 10, color: Color(0xFF0D47A1), fontWeight: FontWeight.bold),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.arrow_drop_down, size: 18, color: Colors.blueGrey),
+                  ],
+                ),
               ),
-              onSubmitted: _handleBarcodeScan,
-            ),
-          ),
-          const SizedBox(width: 10),
+            );
+          },
+        );
 
-          // 3. Botones rápidos exclusivos de la operación de caja
-          Row(
+        Widget searchField = TextField(
+          controller: _searchController,
+          focusNode: _searchFocusNode,
+          textInputAction: TextInputAction.go,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: isCompact
+                ? 'Buscar por clave, barra o nombre... [F1]'
+                : 'Clave/SKU, Barra, Nombre o con % (ej. %jetta, %phillips)... [F1]',
+            prefixIcon: const Icon(Icons.search, color: Color(0xFF1F4E79)),
+            border: const OutlineInputBorder(),
+            filled: true,
+            fillColor: const Color(0xFFF9FAFB),
+            suffixIcon: _searchController.text.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear, size: 18),
+                    onPressed: () {
+                      _searchController.clear();
+                      _refocusSearch();
+                    },
+                  )
+                : null,
+          ),
+          onSubmitted: _handleBarcodeScan,
+        );
+
+        Widget quickButtons = SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               // Buscar [F1]
@@ -1414,55 +1686,55 @@ class _PosScreenState extends State<PosScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF1F4E79),
                   foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                   elevation: 0,
                 ),
-                icon: const Icon(Icons.search, size: 18),
-                label: const Text('Buscar [F1]', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                icon: const Icon(Icons.search, size: 15),
+                label: const Text('Buscar [F1]', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                 onPressed: _openAdvancedProductSearch,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
 
               // Art. Común
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF1F4E79),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                   side: const BorderSide(color: Color(0xFFCFD8DC)),
                 ),
-                icon: const Icon(Icons.add_shopping_cart, size: 18),
-                label: const Text('[F10] Art. Común', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                icon: const Icon(Icons.add_shopping_cart, size: 15),
+                label: const Text('[F10] Común', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                 onPressed: () {
                   CommonArticleDialog.show(context, widget.cartController).then((_) => _refocusSearch());
                 },
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
 
               // Entradas / Salidas
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF1F4E79),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                   side: const BorderSide(color: Color(0xFFCFD8DC)),
                 ),
-                icon: const Icon(Icons.swap_horiz, size: 18),
-                label: const Text('[F9] Entradas/Salidas', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                icon: const Icon(Icons.swap_horiz, size: 15),
+                label: const Text('[F9] E/S Caja', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                 onPressed: _openCashMovement,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
 
               // Pausar [F6]
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFFE65100),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
                   side: const BorderSide(color: Color(0xFFFFCC80)),
                 ),
-                icon: const Icon(Icons.pause_circle_outline, size: 18),
-                label: const Text('Pausar [F6]', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                icon: const Icon(Icons.pause_circle_outline, size: 15),
+                label: const Text('Pausar [F6]', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                 onPressed: _handleHoldSaleWithAlias,
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
 
               // Pausados (N) [F7]
               AnimatedBuilder(
@@ -1473,19 +1745,55 @@ class _PosScreenState extends State<PosScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: count > 0 ? const Color(0xFFE65100) : Colors.grey.shade200,
                       foregroundColor: count > 0 ? Colors.white : Colors.black54,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                       elevation: count > 0 ? 1 : 0,
                     ),
-                    icon: const Icon(Icons.folder_open, size: 18),
-                    label: Text('Pausados ($count) [F7]', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    icon: const Icon(Icons.folder_open, size: 15),
+                    label: Text('Pausados ($count) [F7]', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                     onPressed: _showHeldSalesModal,
                   );
                 },
               ),
             ],
           ),
-        ],
-      ),
+        );
+
+        if (isCompact) {
+          return Container(
+            color: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 6.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    clientButton,
+                    const SizedBox(width: 8),
+                    Expanded(child: searchField),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                quickButtons,
+              ],
+            ),
+          );
+        }
+
+        return Container(
+          color: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 10.0, vertical: 8.0),
+          child: Row(
+            children: [
+              clientButton,
+              const SizedBox(width: 12),
+              Expanded(child: searchField),
+              const SizedBox(width: 10),
+              quickButtons,
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1591,18 +1899,21 @@ class _PosScreenState extends State<PosScreen> {
                               borderRadius: BorderRadius.circular(4),
                               border: Border.all(color: Colors.white.withValues(alpha: 0.3)),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Text(
-                                  'P. UNIT ',
-                                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
-                                ),
-                                Text(
-                                  '[${widget.cartController.currentGlobalTier} ▾]',
-                                  style: const TextStyle(color: Color(0xFFFFD54F), fontWeight: FontWeight.bold, fontSize: 10),
-                                ),
-                              ],
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Text(
+                                    'P. UNIT ',
+                                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
+                                  ),
+                                  Text(
+                                    '[${widget.cartController.currentGlobalTier} ▾]',
+                                    style: const TextStyle(color: Color(0xFFFFD54F), fontWeight: FontWeight.bold, fontSize: 10),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -1682,9 +1993,14 @@ class _PosScreenState extends State<PosScreen> {
                         ),
                       ),
                     ),
-                    Text(
-                      '${items.length} partida${items.length == 1 ? "" : "s"} en ticket | Alt+Supr para limpiar',
-                      style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '${items.length} partida${items.length == 1 ? "" : "s"} en ticket | Alt+Supr para limpiar',
+                        style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                 ),
@@ -1924,17 +2240,21 @@ class _PosScreenState extends State<PosScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.end,
-                                      children: [
-                                        Text(
-                                          '\$${(item.cantidad > 0 ? (item.totalLinea / item.cantidad) : item.precioHistorico).toStringAsFixed(2)}',
-                                          textAlign: TextAlign.right,
-                                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                                        ),
-                                        const SizedBox(width: 2),
-                                        const Icon(Icons.arrow_drop_down, size: 14, color: Colors.blueGrey),
-                                      ],
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerRight,
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            '\$${(item.cantidad > 0 ? (item.totalLinea / item.cantidad) : item.precioHistorico).toStringAsFixed(2)}',
+                                            textAlign: TextAlign.right,
+                                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                                          ),
+                                          const SizedBox(width: 2),
+                                          const Icon(Icons.arrow_drop_down, size: 14, color: Colors.blueGrey),
+                                        ],
+                                      ),
                                     ),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
@@ -2334,6 +2654,829 @@ class _PosScreenState extends State<PosScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // COMPONENTES RESPONSIVOS MÓVILES (< 600px)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildAppDrawer() {
+    final cashier = widget.authController.currentUser?.nombre ?? widget.usuarioId;
+    return Drawer(
+      child: ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          DrawerHeader(
+            decoration: const BoxDecoration(
+              color: Color(0xFF1F4E79),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Row(
+                  children: [
+                    if (_currentLogoBase64 != null && _currentLogoBase64!.isNotEmpty)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: Image.memory(
+                          base64Decode(_currentLogoBase64!),
+                          width: 28,
+                          height: 28,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 24),
+                        ),
+                      )
+                    else
+                      const Icon(Icons.point_of_sale, color: Color(0xFFFFB74D), size: 24),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _currentBusinessName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _currentBusinessSubtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Color(0xFFFFB74D), fontSize: 11),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.person, color: Colors.white, size: 14),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Cajero: $cashier',
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.shopping_cart_outlined, color: Color(0xFF1F4E79)),
+            title: const Text('F1 Ventas', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _activeModuleIndex == 0,
+            onTap: () {
+              Navigator.pop(context);
+              _switchModule(0);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.people_alt_outlined, color: Color(0xFF1F4E79)),
+            title: const Text('F2 Clientes', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _activeModuleIndex == 1,
+            onTap: () {
+              Navigator.pop(context);
+              _switchModule(1);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.sell_outlined, color: Color(0xFF1F4E79)),
+            title: const Text('F3 Productos', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _activeModuleIndex == 2,
+            onTap: () {
+              Navigator.pop(context);
+              _switchModule(2);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.inventory_2_outlined, color: Color(0xFF1F4E79)),
+            title: const Text('F4 Inventario', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _activeModuleIndex == 3,
+            onTap: () {
+              Navigator.pop(context);
+              _switchModule(3);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_outlined, color: Color(0xFF1F4E79)),
+            title: const Text('Historial de Ventas', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _activeModuleIndex == 4,
+            onTap: () {
+              Navigator.pop(context);
+              _switchModule(4);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.settings_outlined, color: Color(0xFF1F4E79)),
+            title: const Text('Configuración', style: TextStyle(fontWeight: FontWeight.bold)),
+            selected: _activeModuleIndex == 5,
+            onTap: () {
+              Navigator.pop(context);
+              _switchModule(5);
+            },
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.monetization_on_outlined, color: Color(0xFF2E7D32)),
+            title: const Text('🧮 Corte de Caja [F11]', style: TextStyle(fontWeight: FontWeight.bold)),
+            onTap: () {
+              Navigator.pop(context);
+              _openShiftCutModal();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.swap_horiz, color: Color(0xFF1F4E79)),
+            title: const Text('💵 Movimiento de Caja [F9]', style: TextStyle(fontWeight: FontWeight.bold)),
+            onTap: () {
+              Navigator.pop(context);
+              _openCashMovement();
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.lock_outline, color: Colors.deepOrange),
+            title: const Text('🔒 Bloquear Terminal / Salir', style: TextStyle(fontWeight: FontWeight.bold)),
+            onTap: () {
+              Navigator.pop(context);
+              _handleLogout();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileVentasWorkspace() {
+    return Column(
+      children: [
+        _buildMobileHeaderBar(),
+        Expanded(
+          child: _buildMobileTicketList(),
+        ),
+        _buildMobileBottomBar(),
+      ],
+    );
+  }
+
+  Widget _buildMobileHeaderBar() {
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              AnimatedBuilder(
+                animation: widget.cartController,
+                builder: (context, _) {
+                  final isPublic = widget.cartController.selectedClientId == 'PUBLICO-GRAL';
+                  return InkWell(
+                    onTap: () async {
+                      final selectedClient = await ClientSelectionDialog.show(
+                        context,
+                        onNavigateToClientsModule: () => _switchModule(1),
+                      );
+                      if (!mounted) return;
+                      if (selectedClient != null) {
+                        widget.cartController.setClient(
+                          selectedClient.id,
+                          selectedClient.nombre,
+                          tier: selectedClient.tarifaPreferencial,
+                        );
+                      }
+                      _refocusSearch();
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 130),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: isPublic ? const Color(0xFFF1F5F9) : const Color(0xFFE8F5E9),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: isPublic ? const Color(0xFFCFD8DC) : const Color(0xFF2E7D32),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isPublic ? Icons.storefront : Icons.person,
+                            size: 16,
+                            color: isPublic ? const Color(0xFF1F4E79) : const Color(0xFF2E7D32),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              widget.cartController.selectedClientName,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const Icon(Icons.arrow_drop_down, size: 16, color: Colors.blueGrey),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 40,
+                  child: TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    textInputAction: TextInputAction.go,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      hintText: 'Clave, barra o nombre...',
+                      prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF1F4E79)),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                      filled: true,
+                      fillColor: const Color(0xFFF9FAFB),
+                      suffixIcon: _searchController.text.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.clear, size: 16),
+                              onPressed: () {
+                                _searchController.clear();
+                                _refocusSearch();
+                              },
+                            )
+                          : null,
+                    ),
+                    onSubmitted: _handleBarcodeScan,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF1F4E79),
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    minimumSize: const Size(44, 34),
+                  ),
+                  icon: const Icon(Icons.search, size: 14),
+                  label: const Text('Buscar [F1]', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  onPressed: _openAdvancedProductSearch,
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1F4E79),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    minimumSize: const Size(44, 34),
+                    side: const BorderSide(color: Color(0xFFCFD8DC)),
+                  ),
+                  icon: const Icon(Icons.add_shopping_cart, size: 14),
+                  label: const Text('Art. Común [F10]', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  onPressed: () => CommonArticleDialog.show(context, widget.cartController).then((_) => _refocusSearch()),
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1F4E79),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    minimumSize: const Size(44, 34),
+                    side: const BorderSide(color: Color(0xFFCFD8DC)),
+                  ),
+                  icon: const Icon(Icons.swap_horiz, size: 14),
+                  label: const Text('Caja [F9]', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  onPressed: _openCashMovement,
+                ),
+                const SizedBox(width: 6),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF1F4E79),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    minimumSize: const Size(44, 34),
+                    side: const BorderSide(color: Color(0xFFCFD8DC)),
+                  ),
+                  icon: const Icon(Icons.pause_circle_outline, size: 14),
+                  label: Text('Pendientes (${widget.cartController.heldSalesCount}) [F7]', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  onPressed: _showHeldSalesModal,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMobileTicketList() {
+    return AnimatedBuilder(
+      animation: widget.cartController,
+      builder: (context, _) {
+        final items = widget.cartController.items;
+
+        if (items.isEmpty) {
+          return Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.shopping_cart_outlined, size: 64, color: Color(0xFF9E9E9E)),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'El ticket está vacío',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF616161)),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Busca un producto por clave, código de barras o servicio con el botón superior.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Color(0xFF757575), fontSize: 13),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1F4E79),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    ),
+                    icon: const Icon(Icons.search, size: 18),
+                    label: const Text('Buscar en Catálogo'),
+                    onPressed: _openAdvancedProductSearch,
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 16),
+          itemCount: items.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 8),
+          itemBuilder: (context, index) {
+            final item = items[index];
+            final isGranel = (item.cantidad % 1 != 0);
+
+            return Card(
+              elevation: 1.5,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: const BorderSide(color: Color(0xFFCFD8DC)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(10.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Fila 1: Nombre, Marca, y Botón de Eliminar (48x48)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.nombre,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (item.marca != null && item.marca!.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  margin: const EdgeInsets.only(top: 2),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFCFD8DC),
+                                    borderRadius: BorderRadius.circular(3),
+                                  ),
+                                  child: Text(
+                                    item.marca!,
+                                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF263238)),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            padding: const EdgeInsets.all(12),
+                          ),
+                          icon: const Icon(Icons.delete_outline, color: Color(0xFFE53935), size: 22),
+                          tooltip: 'Eliminar partida',
+                          onPressed: () => widget.cartController.removeItem(item.id),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+
+                    // Fila 2: Chips informativos (Ubicación, Tarifa)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (item.ubicacion != null && item.ubicacion!.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFF3E0),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(color: const Color(0xFFFFB74D)),
+                            ),
+                            child: Text(
+                              '📍 ${item.ubicacion}',
+                              style: const TextStyle(fontSize: 10, color: Color(0xFFE65100), fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        InkWell(
+                          onTap: () => _showPriceTierMenu(item),
+                          borderRadius: BorderRadius.circular(3),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE3F2FD),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(color: const Color(0xFF90CAF9)),
+                            ),
+                            child: Text(
+                              'Tarifa: ${item.etiquetaPrecio} ▾',
+                              style: const TextStyle(fontSize: 10, color: Color(0xFF0D47A1), fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 12),
+
+                    // Fila 3: Controles de Cantidad + Precios
+                    Row(
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.grey.shade300),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(44, 44),
+                                  padding: EdgeInsets.zero,
+                                ),
+                                icon: const Icon(Icons.remove, size: 18),
+                                onPressed: () => widget.cartController.decrementQuantity(item.id),
+                              ),
+                              InkWell(
+                                onTap: () => _showQuantityDialog(item),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  constraints: const BoxConstraints(minWidth: 40),
+                                  child: Text(
+                                    item.cantidad.toStringAsFixed(isGranel ? 2 : 0),
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(44, 44),
+                                  padding: EdgeInsets.zero,
+                                ),
+                                icon: const Icon(Icons.add, size: 18),
+                                onPressed: () => _tryIncrementQuantity(item),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Spacer(),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              'P.U. \$${item.precioHistorico.toStringAsFixed(2)}',
+                              style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                            ),
+                            Text(
+                              '\$${item.totalLinea.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF1F4E79),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildMobileBottomBar() {
+    return AnimatedBuilder(
+      animation: widget.cartController,
+      builder: (context, _) {
+        final total = widget.cartController.total;
+        final count = widget.cartController.items.length;
+        final isEmpty = widget.cartController.isEmpty;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.12),
+                blurRadius: 8,
+                offset: const Offset(0, -3),
+              ),
+            ],
+            border: const Border(top: BorderSide(color: Color(0xFFCFD8DC))),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: SafeArea(
+            top: false,
+            child: SizedBox(
+              height: 52,
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: isEmpty ? Colors.grey.shade400 : const Color(0xFF2E7D32),
+                  foregroundColor: Colors.white,
+                  elevation: 2,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                onPressed: isEmpty ? null : _showMobileTicketSummaryBottomSheet,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.point_of_sale, size: 20),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Ver Ticket ($count)',
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Cobrar \$${total.toStringAsFixed(2)}',
+                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _showMobileTicketSummaryBottomSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.70,
+          minChildSize: 0.40,
+          maxChildSize: 0.95,
+          expand: false,
+          builder: (context, scrollController) {
+            return Container(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+              ),
+              child: AnimatedBuilder(
+                animation: widget.cartController,
+                builder: (context, _) {
+                  final total = widget.cartController.total;
+                  final subtotal = widget.cartController.subtotal;
+                  final descuento = widget.cartController.descuentoTotal;
+                  final items = widget.cartController.items;
+
+                  return ListView(
+                    controller: scrollController,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Flexible(
+                            child: Text(
+                              'Resumen de Ticket',
+                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () => Navigator.pop(ctx),
+                          ),
+                        ],
+                      ),
+                      const Divider(),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text('Subtotal:', style: TextStyle(fontSize: 14, color: Colors.black54)),
+                          Text('\$${subtotal.toStringAsFixed(2)}', style: const TextStyle(fontSize: 14, color: Colors.black87)),
+                        ],
+                      ),
+                      if (descuento > 0) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text('Descuento Total:', style: TextStyle(fontSize: 14, color: Color(0xFF2E7D32))),
+                            Text('-\$${descuento.toStringAsFixed(2)}', style: const TextStyle(fontSize: 14, color: Color(0xFF2E7D32), fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE8F5E9),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFFA5D6A7)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Flexible(
+                              child: Text(
+                                'TOTAL A COBRAR:',
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                '\$${total.toStringAsFixed(2)}',
+                                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        height: 52,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF2E7D32),
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                          icon: const Icon(Icons.point_of_sale, size: 22),
+                          label: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'COBRAR AHORA (\$${total.toStringAsFixed(2)}) [F12]',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _triggerCheckout();
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                side: const BorderSide(color: Color(0xFF1F4E79)),
+                                foregroundColor: const Color(0xFF1F4E79),
+                              ),
+                              icon: const Icon(Icons.request_quote_outlined, size: 18),
+                              label: const Text('Cotizar [F8]', style: TextStyle(fontWeight: FontWeight.bold)),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _openQuoteDialog();
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                side: const BorderSide(color: Colors.orange),
+                                foregroundColor: Colors.orange.shade900,
+                              ),
+                              icon: const Icon(Icons.pause_circle_outline, size: 18),
+                              label: const Text('En Espera [F6]', style: TextStyle(fontWeight: FontWeight.bold)),
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _handleHoldSaleWithAlias();
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          foregroundColor: const Color(0xFF1F4E79),
+                        ),
+                        icon: const Icon(Icons.sell_outlined, size: 18),
+                        label: Text('Cambiar Tarifa Global: ${widget.cartController.currentGlobalTier}'),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          UnifiedPricingDialog.show(
+                            context: context,
+                            cartController: widget.cartController,
+                            isGlobal: true,
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Partidas del Ticket (${items.length}):',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.blueGrey),
+                      ),
+                      const SizedBox(height: 8),
+                      ...items.map((it) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            Text('${it.cantidad.toStringAsFixed(it.cantidad % 1 == 0 ? 0 : 2)}x ', style: const TextStyle(fontWeight: FontWeight.bold)),
+                            Expanded(child: Text(it.nombre, maxLines: 1, overflow: TextOverflow.ellipsis)),
+                            Text('\$${it.totalLinea.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                      )),
+                    ],
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }

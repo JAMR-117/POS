@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/config/api_config_service.dart';
 import 'esc_pos_ticket_builder.dart';
 import '../local/models.dart';
 
@@ -66,6 +67,16 @@ class PrinterService {
   late EscPosTicketBuilder _builder;
 
   PrinterConfig get config => _config;
+
+  /// Retorna la URL del backend efectiva conectada a ApiConfigService
+  String get effectiveBackendUrl =>
+      (_config.backendUrl.isNotEmpty && _config.backendUrl != 'http://127.0.0.1:8080')
+          ? _config.backendUrl
+          : ApiConfigService.instance.baseUrl;
+
+  void updateBackendUrl(String newUrl) {
+    _config = _config.copyWith(backendUrl: newUrl);
+  }
 
   PrinterService({PrinterConfig? config})
       : _config = config ?? const PrinterConfig() {
@@ -131,7 +142,7 @@ class PrinterService {
   /// Consulta la lista de impresoras físicas de Windows a través del puente Go local
   Future<List<String>> fetchInstalledPrinters() async {
     try {
-      final uri = Uri.parse('${_config.backendUrl}/api/v1/printers');
+      final uri = Uri.parse('$effectiveBackendUrl/api/v1/printers');
       final resp = await http.get(uri).timeout(const Duration(seconds: 4));
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body);
@@ -182,7 +193,7 @@ class PrinterService {
         'plain_text': plainText,
       };
 
-      final uri = Uri.parse('${_config.backendUrl}/api/v1/print');
+      final uri = Uri.parse('$effectiveBackendUrl/api/v1/print');
       final resp = await http.post(
         uri,
         headers: {'Content-Type': 'application/json'},
@@ -219,7 +230,7 @@ class PrinterService {
   /// Consulta el puente local en Go para listar impresoras instaladas en Windows
   Future<List<String>> getDetectedPrinters() async {
     try {
-      final res = await http.get(Uri.parse('${_config.backendUrl}/api/v1/printers')).timeout(const Duration(seconds: 4));
+      final res = await http.get(Uri.parse('$effectiveBackendUrl/api/v1/printers')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
         final list = (data['printers'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? [];
@@ -234,7 +245,7 @@ class PrinterService {
   /// Consulta el inventario de hardware POS (impresoras y puertos serie)
   Future<Map<String, dynamic>> getDetectedDevices() async {
     try {
-      final res = await http.get(Uri.parse('${_config.backendUrl}/api/v1/devices')).timeout(const Duration(seconds: 4));
+      final res = await http.get(Uri.parse('$effectiveBackendUrl/api/v1/devices')).timeout(const Duration(seconds: 4));
       if (res.statusCode == 200) {
         return jsonDecode(res.body) as Map<String, dynamic>;
       }

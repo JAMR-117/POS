@@ -65,6 +65,7 @@ class SalesHistoryScreen extends StatefulWidget {
   final PrinterService? printerService;
   final String? activeShiftId;
   final bool showAppBar;
+  final SalesRepository? salesRepository;
 
   const SalesHistoryScreen({
     super.key,
@@ -72,6 +73,7 @@ class SalesHistoryScreen extends StatefulWidget {
     this.printerService,
     this.activeShiftId,
     this.showAppBar = true,
+    this.salesRepository,
   });
 
   @override
@@ -80,15 +82,42 @@ class SalesHistoryScreen extends StatefulWidget {
 
 class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  final SalesRepository _salesRepo = SalesRepository();
+  late final SalesRepository _salesRepo;
   final TextEditingController _searchController = TextEditingController();
 
   bool _isLoading = true;
 
   // Filtros de Auditoría
   DateFilterPeriod _selectedPeriod = DateFilterPeriod.today;
-  DateTimeRange? _customDateRange;
   String _selectedStatus = 'todos'; // 'todos' | 'completado' | 'cancelado'
+
+  // Navegación de Períodos y Calendario Desplegable (Sprint 4)
+  int _selectedYear = DateTime.now().year;
+  int _selectedMonth = DateTime.now().month;
+  int? _selectedDay = DateTime.now().day;
+  final TextEditingController _manualDateController = TextEditingController();
+
+  static const List<String> _monthNames = [
+    'Enero',
+    'Febrero',
+    'Marzo',
+    'Abril',
+    'Mayo',
+    'Junio',
+    'Julio',
+    'Agosto',
+    'Septiembre',
+    'Octubre',
+    'Noviembre',
+    'Diciembre',
+  ];
+
+  List<int> get _yearsList {
+    final currentYear = DateTime.now().year;
+    final Set<int> years = {2022, 2023, 2024, 2025, 2026, 2027, 2028, currentYear};
+    final list = years.toList()..sort();
+    return list;
+  }
 
   // Datos
   List<SaleRecord> _sales = [];
@@ -105,6 +134,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
   @override
   void initState() {
     super.initState();
+    _salesRepo = widget.salesRepository ?? SalesRepository();
     _tabController = TabController(length: 4, vsync: this);
     _loadAllAuditData();
   }
@@ -113,36 +143,166 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
   void dispose() {
     _tabController.dispose();
     _searchController.dispose();
+    _manualDateController.dispose();
     super.dispose();
   }
 
   (DateTime?, DateTime?) _calculateDateBounds() {
-    final now = DateTime.now();
-    switch (_selectedPeriod) {
-      case DateFilterPeriod.today:
-        final start = DateTime(now.year, now.month, now.day, 0, 0, 0);
-        final end = DateTime(now.year, now.month, now.day, 23, 59, 59, 999);
-        return (start, end);
-      case DateFilterPeriod.yesterday:
-        final yest = now.subtract(const Duration(days: 1));
-        final start = DateTime(yest.year, yest.month, yest.day, 0, 0, 0);
-        final end = DateTime(yest.year, yest.month, yest.day, 23, 59, 59, 999);
-        return (start, end);
-      case DateFilterPeriod.last7Days:
-        final start = now.subtract(const Duration(days: 7));
-        return (DateTime(start.year, start.month, start.day, 0, 0, 0), now);
-      case DateFilterPeriod.thisMonth:
-        final start = DateTime(now.year, now.month, 1, 0, 0, 0);
-        return (start, now);
-      case DateFilterPeriod.custom:
-        if (_customDateRange != null) {
-          final start = DateTime(_customDateRange!.start.year, _customDateRange!.start.month, _customDateRange!.start.day, 0, 0, 0);
-          final end = DateTime(_customDateRange!.end.year, _customDateRange!.end.month, _customDateRange!.end.day, 23, 59, 59, 999);
-          return (start, end);
+    if (_selectedPeriod == DateFilterPeriod.all) {
+      return (null, null);
+    }
+
+    if (_selectedPeriod == DateFilterPeriod.last7Days) {
+      final now = DateTime.now();
+      final start = now.subtract(const Duration(days: 7));
+      return (DateTime(start.year, start.month, start.day, 0, 0, 0), now);
+    }
+
+    final daysInMonth = DateUtils.getDaysInMonth(_selectedYear, _selectedMonth);
+    final day = _selectedDay;
+
+    if (day != null) {
+      final safeDay = day.clamp(1, daysInMonth);
+      final start = DateTime(_selectedYear, _selectedMonth, safeDay, 0, 0, 0);
+      final end = DateTime(_selectedYear, _selectedMonth, safeDay, 23, 59, 59, 999);
+      return (start, end);
+    } else {
+      final start = DateTime(_selectedYear, _selectedMonth, 1, 0, 0, 0);
+      final end = DateTime(_selectedYear, _selectedMonth, daysInMonth, 23, 59, 59, 999);
+      return (start, end);
+    }
+  }
+
+  void _goToPreviousPeriod() {
+    setState(() {
+      if (_selectedDay != null) {
+        final cur = DateTime(_selectedYear, _selectedMonth, _selectedDay!);
+        final prev = cur.subtract(const Duration(days: 1));
+        _selectedYear = prev.year;
+        _selectedMonth = prev.month;
+        _selectedDay = prev.day;
+      } else {
+        if (_selectedMonth == 1) {
+          _selectedMonth = 12;
+          _selectedYear--;
+        } else {
+          _selectedMonth--;
         }
-        return (null, null);
-      case DateFilterPeriod.all:
-        return (null, null);
+      }
+      _selectedPeriod = _selectedDay == null ? DateFilterPeriod.thisMonth : DateFilterPeriod.custom;
+    });
+    _loadAllAuditData();
+  }
+
+  void _goToNextPeriod() {
+    setState(() {
+      if (_selectedDay != null) {
+        final cur = DateTime(_selectedYear, _selectedMonth, _selectedDay!);
+        final next = cur.add(const Duration(days: 1));
+        _selectedYear = next.year;
+        _selectedMonth = next.month;
+        _selectedDay = next.day;
+      } else {
+        if (_selectedMonth == 12) {
+          _selectedMonth = 1;
+          _selectedYear++;
+        } else {
+          _selectedMonth++;
+        }
+      }
+      _selectedPeriod = _selectedDay == null ? DateFilterPeriod.thisMonth : DateFilterPeriod.custom;
+    });
+    _loadAllAuditData();
+  }
+
+  void _selectToday() {
+    final now = DateTime.now();
+    setState(() {
+      _selectedYear = now.year;
+      _selectedMonth = now.month;
+      _selectedDay = now.day;
+      _selectedPeriod = DateFilterPeriod.today;
+    });
+    _loadAllAuditData();
+  }
+
+  void _selectYesterday() {
+    final yest = DateTime.now().subtract(const Duration(days: 1));
+    setState(() {
+      _selectedYear = yest.year;
+      _selectedMonth = yest.month;
+      _selectedDay = yest.day;
+      _selectedPeriod = DateFilterPeriod.yesterday;
+    });
+    _loadAllAuditData();
+  }
+
+  void _selectThisMonth() {
+    final now = DateTime.now();
+    setState(() {
+      _selectedYear = now.year;
+      _selectedMonth = now.month;
+      _selectedDay = null; // Todo el mes
+      _selectedPeriod = DateFilterPeriod.thisMonth;
+    });
+    _loadAllAuditData();
+  }
+
+  void _selectAllHistory() {
+    setState(() {
+      _selectedPeriod = DateFilterPeriod.all;
+    });
+    _loadAllAuditData();
+  }
+
+  void _applyManualDate(String input) {
+    final clean = input.trim();
+    if (clean.isEmpty) return;
+
+    DateTime? parsed;
+    final parts = clean.split(RegExp(r'[/.-]'));
+    if (parts.length == 3) {
+      if (parts[0].length == 4) {
+        // Formato AAAA-MM-DD
+        final y = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        final d = int.tryParse(parts[2]);
+        if (y != null && m != null && d != null) {
+          if (m >= 1 && m <= 12 && d >= 1 && d <= DateUtils.getDaysInMonth(y, m)) {
+            parsed = DateTime(y, m, d);
+          }
+        }
+      } else {
+        // Formato DD/MM/AAAA
+        final d = int.tryParse(parts[0]);
+        final m = int.tryParse(parts[1]);
+        final y = int.tryParse(parts[2]);
+        if (y != null && m != null && d != null) {
+          if (m >= 1 && m <= 12 && d >= 1 && d <= DateUtils.getDaysInMonth(y, m)) {
+            parsed = DateTime(y, m, d);
+          }
+        }
+      }
+    }
+
+    final p = parsed;
+    if (p != null && p.year >= 2020 && p.year <= 2030) {
+      setState(() {
+        _selectedYear = p.year;
+        _selectedMonth = p.month;
+        _selectedDay = p.day;
+        _selectedPeriod = DateFilterPeriod.custom;
+      });
+      _manualDateController.clear();
+      _loadAllAuditData();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Fecha no válida o fuera de rango (use DD/MM/AAAA): "$input"'),
+          backgroundColor: const Color(0xFFC62828),
+          duration: const Duration(seconds: 2),
+        ),
+      );
     }
   }
 
@@ -718,6 +878,8 @@ Total Eventos Cronológicos: ${_timeline.length}
             color: Colors.white,
             child: TabBar(
               controller: _tabController,
+              isScrollable: true,
+              tabAlignment: TabAlignment.start,
               labelColor: const Color(0xFF1F4E79),
               unselectedLabelColor: Colors.black54,
               indicatorColor: const Color(0xFF1F4E79),
@@ -764,83 +926,358 @@ Total Eventos Cronológicos: ${_timeline.length}
   }
 
   Widget _buildFilterBar() {
+    final daysInMonth = DateUtils.getDaysInMonth(_selectedYear, _selectedMonth);
+    final int? effectiveDay = (_selectedDay != null && _selectedDay! > daysInMonth) ? daysInMonth : _selectedDay;
+
     return Container(
       color: Colors.white,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: 'Buscar por Folio (TK-...), Cliente, Producto o Concepto...',
-                    prefixIcon: const Icon(Icons.search, color: Color(0xFF1F4E79), size: 20),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            onPressed: () {
-                              _searchController.clear();
-                              _loadAllAuditData();
-                            },
-                          )
-                        : null,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 600;
+              if (isNarrow) {
+                return Column(
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _searchController,
+                            decoration: InputDecoration(
+                              hintText: 'Buscar por Folio, Cliente o Producto...',
+                              prefixIcon: const Icon(Icons.search, color: Color(0xFF1F4E79), size: 20),
+                              suffixIcon: _searchController.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.clear, size: 18),
+                                      onPressed: () {
+                                        _searchController.clear();
+                                        _loadAllAuditData();
+                                      },
+                                    )
+                                  : null,
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            ),
+                            onSubmitted: (_) => _loadAllAuditData(),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filled(
+                          style: IconButton.styleFrom(
+                            backgroundColor: const Color(0xFF1F4E79),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            minimumSize: const Size(48, 48),
+                          ),
+                          icon: const Icon(Icons.search, size: 20, color: Colors.white),
+                          tooltip: 'Buscar',
+                          onPressed: _loadAllAuditData,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(48, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        ),
+                        icon: const Icon(Icons.copy, size: 16),
+                        label: const Text('Exportar Resumen', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                        onPressed: _exportAuditSummary,
+                      ),
+                    ),
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      decoration: InputDecoration(
+                        hintText: 'Buscar por Folio (TK-...), Cliente, Producto o Concepto...',
+                        prefixIcon: const Icon(Icons.search, color: Color(0xFF1F4E79), size: 20),
+                        suffixIcon: _searchController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear, size: 18),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  _loadAllAuditData();
+                                },
+                              )
+                            : null,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      ),
+                      onSubmitted: (_) => _loadAllAuditData(),
+                    ),
                   ),
-                  onSubmitted: (_) => _loadAllAuditData(),
-                ),
-              ),
-              const SizedBox(width: 10),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1F4E79),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                ),
-                icon: const Icon(Icons.search, size: 16),
-                label: const Text('Buscar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                onPressed: _loadAllAuditData,
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                ),
-                icon: const Icon(Icons.copy, size: 16),
-                label: const Text('Exportar Resumen', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                onPressed: _exportAuditSummary,
-              ),
-            ],
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1F4E79),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      minimumSize: const Size(48, 44),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    ),
+                    icon: const Icon(Icons.search, size: 16),
+                    label: const Text('Buscar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    onPressed: _loadAllAuditData,
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      minimumSize: const Size(48, 44),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    ),
+                    icon: const Icon(Icons.copy, size: 16),
+                    label: const Text('Exportar Resumen', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                    onPressed: _exportAuditSummary,
+                  ),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _buildPeriodChip(DateFilterPeriod.today, '📅 Hoy'),
-                _buildPeriodChip(DateFilterPeriod.yesterday, 'Ayer'),
-                _buildPeriodChip(DateFilterPeriod.last7Days, 'Últimos 7 días'),
-                _buildPeriodChip(DateFilterPeriod.thisMonth, 'Este Mes'),
-                _buildPeriodChip(
-                  DateFilterPeriod.custom,
-                  _customDateRange != null
-                      ? '${DateFormat('dd/MM').format(_customDateRange!.start)} - ${DateFormat('dd/MM').format(_customDateRange!.end)}'
-                      : 'Personalizado...',
-                  isCustom: true,
-                ),
-                _buildPeriodChip(DateFilterPeriod.all, 'Todo el Historial'),
-                const SizedBox(width: 16),
-                Container(height: 20, width: 1, color: Colors.grey.shade300),
-                const SizedBox(width: 16),
-                _buildStatusChip('todos', 'Todos los Tickets'),
-                _buildStatusChip('completado', 'Completados'),
-                _buildStatusChip('cancelado', 'Cancelados'),
-              ],
+
+          // Navegación de Períodos y Calendario Desplegable (Sprint 4)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  const Icon(Icons.calendar_month, color: Color(0xFF1F4E79), size: 18),
+                  const SizedBox(width: 6),
+                  const Text('Período:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF1E293B))),
+                  const SizedBox(width: 6),
+
+                  // Flecha Anterior (<)
+                  IconButton(
+                    key: const Key('btn_prev_period'),
+                    icon: const Icon(Icons.chevron_left, size: 20),
+                    tooltip: 'Periodo anterior',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: _goToPreviousPeriod,
+                  ),
+                  const SizedBox(width: 4),
+
+                  // Dropdown Día
+                  Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: const Color(0xFFCFD8DC)),
+                      borderRadius: BorderRadius.circular(6),
+                      color: Colors.white,
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int?>(
+                        key: const Key('dropdown_day_filter'),
+                        value: effectiveDay,
+                        isDense: true,
+                        style: const TextStyle(fontSize: 12, color: Colors.black87),
+                        items: [
+                          const DropdownMenuItem<int?>(
+                            value: null,
+                            child: Text('Todo el mes', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                          for (int d = 1; d <= daysInMonth; d++)
+                            DropdownMenuItem<int?>(
+                              value: d,
+                              child: Text('Día $d', style: const TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                        onChanged: (newDay) {
+                          setState(() {
+                            _selectedDay = newDay;
+                            _selectedPeriod = newDay == null ? DateFilterPeriod.thisMonth : DateFilterPeriod.custom;
+                          });
+                          _loadAllAuditData();
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+
+                  // Dropdown Mes
+                  Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: const Color(0xFFCFD8DC)),
+                      borderRadius: BorderRadius.circular(6),
+                      color: Colors.white,
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        key: const Key('dropdown_month_filter'),
+                        value: _selectedMonth,
+                        isDense: true,
+                        style: const TextStyle(fontSize: 12, color: Colors.black87),
+                        items: [
+                          for (int m = 1; m <= 12; m++)
+                            DropdownMenuItem<int>(
+                              value: m,
+                              child: Text(_monthNames[m - 1], style: const TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                        onChanged: (newMonth) {
+                          if (newMonth == null) return;
+                          setState(() {
+                            _selectedMonth = newMonth;
+                            final maxDays = DateUtils.getDaysInMonth(_selectedYear, _selectedMonth);
+                            if (_selectedDay != null && _selectedDay! > maxDays) {
+                              _selectedDay = maxDays;
+                            }
+                            _selectedPeriod = _selectedDay == null ? DateFilterPeriod.thisMonth : DateFilterPeriod.custom;
+                          });
+                          _loadAllAuditData();
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+
+                  // Dropdown Año
+                  Container(
+                    height: 34,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: const Color(0xFFCFD8DC)),
+                      borderRadius: BorderRadius.circular(6),
+                      color: Colors.white,
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        key: const Key('dropdown_year_filter'),
+                        value: _selectedYear,
+                        isDense: true,
+                        style: const TextStyle(fontSize: 12, color: Colors.black87),
+                        items: [
+                          for (final y in _yearsList)
+                            DropdownMenuItem<int>(
+                              value: y,
+                              child: Text('$y', style: const TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                        onChanged: (newYear) {
+                          if (newYear == null) return;
+                          setState(() {
+                            _selectedYear = newYear;
+                            final maxDays = DateUtils.getDaysInMonth(_selectedYear, _selectedMonth);
+                            if (_selectedDay != null && _selectedDay! > maxDays) {
+                              _selectedDay = maxDays;
+                            }
+                            _selectedPeriod = _selectedDay == null ? DateFilterPeriod.thisMonth : DateFilterPeriod.custom;
+                          });
+                          _loadAllAuditData();
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+
+                  // Flecha Siguiente (>)
+                  IconButton(
+                    key: const Key('btn_next_period'),
+                    icon: const Icon(Icons.chevron_right, size: 20),
+                    tooltip: 'Periodo siguiente',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: _goToNextPeriod,
+                  ),
+                  const SizedBox(width: 8),
+                  Container(height: 22, width: 1, color: Colors.grey.shade300),
+                  const SizedBox(width: 8),
+
+                  // Atajos Rápidos
+                  _buildQuickActionChip(
+                    keyName: 'btn_today_filter',
+                    label: '📅 Hoy',
+                    isSelected: _selectedPeriod == DateFilterPeriod.today,
+                    onTap: _selectToday,
+                  ),
+                  _buildQuickActionChip(
+                    keyName: 'btn_yesterday_filter',
+                    label: 'Ayer',
+                    isSelected: _selectedPeriod == DateFilterPeriod.yesterday,
+                    onTap: _selectYesterday,
+                  ),
+                  _buildQuickActionChip(
+                    keyName: 'btn_this_month_filter',
+                    label: 'Este Mes',
+                    isSelected: _selectedPeriod == DateFilterPeriod.thisMonth && _selectedDay == null,
+                    onTap: _selectThisMonth,
+                  ),
+                  _buildQuickActionChip(
+                    keyName: 'btn_all_history_filter',
+                    label: 'Todo',
+                    isSelected: _selectedPeriod == DateFilterPeriod.all,
+                    onTap: _selectAllHistory,
+                  ),
+
+                  const SizedBox(width: 8),
+                  Container(height: 22, width: 1, color: Colors.grey.shade300),
+                  const SizedBox(width: 8),
+
+                  // Entrada manual opcional con validación estricta
+                  SizedBox(
+                    width: 105,
+                    height: 32,
+                    child: TextField(
+                      key: const Key('input_manual_date'),
+                      controller: _manualDateController,
+                      style: const TextStyle(fontSize: 11),
+                      decoration: InputDecoration(
+                        hintText: 'DD/MM/AAAA',
+                        hintStyle: TextStyle(fontSize: 10, color: Colors.grey.shade500),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
+                      ),
+                      onSubmitted: _applyManualDate,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    key: const Key('btn_apply_manual_date'),
+                    icon: const Icon(Icons.check_circle_outline, size: 18, color: Color(0xFF1F4E79)),
+                    tooltip: 'Aplicar fecha escrita',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                    onPressed: () => _applyManualDate(_manualDateController.text),
+                  ),
+
+                  const SizedBox(width: 8),
+                  Container(height: 22, width: 1, color: Colors.grey.shade300),
+                  const SizedBox(width: 8),
+
+                  // Filtros de Estado
+                  _buildStatusChip('todos', 'Todos'),
+                  _buildStatusChip('completado', 'Completados'),
+                  _buildStatusChip('cancelado', 'Cancelados'),
+                ],
+              ),
             ),
           ),
         ],
@@ -848,45 +1285,33 @@ Total Eventos Cronológicos: ${_timeline.length}
     );
   }
 
-  Widget _buildPeriodChip(DateFilterPeriod period, String label, {bool isCustom = false}) {
-    final isSelected = _selectedPeriod == period;
+  Widget _buildQuickActionChip({
+    required String keyName,
+    required String label,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
     return Padding(
-      padding: const EdgeInsets.only(right: 6.0),
-      child: FilterChip(
-        label: Text(label),
-        selected: isSelected,
-        selectedColor: const Color(0xFF1F4E79),
-        checkmarkColor: Colors.white,
-        labelStyle: TextStyle(
-          color: isSelected ? Colors.white : const Color(0xFF37474F),
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-          fontSize: 12,
+      padding: const EdgeInsets.only(right: 4.0),
+      child: InkWell(
+        key: Key(keyName),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: isSelected ? const Color(0xFF1F4E79) : const Color(0xFFECEFF1),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              color: isSelected ? Colors.white : const Color(0xFF37474F),
+            ),
+          ),
         ),
-        backgroundColor: const Color(0xFFECEFF1),
-        onSelected: (val) async {
-          if (isCustom) {
-            final picked = await showDateRangePicker(
-              context: context,
-              firstDate: DateTime(2020),
-              lastDate: DateTime.now().add(const Duration(days: 1)),
-              initialDateRange: _customDateRange ??
-                  DateTimeRange(
-                    start: DateTime.now().subtract(const Duration(days: 3)),
-                    end: DateTime.now(),
-                  ),
-            );
-            if (picked != null) {
-              setState(() {
-                _customDateRange = picked;
-                _selectedPeriod = DateFilterPeriod.custom;
-              });
-              _loadAllAuditData();
-            }
-          } else {
-            setState(() => _selectedPeriod = period);
-            _loadAllAuditData();
-          }
-        },
       ),
     );
   }
@@ -1278,8 +1703,10 @@ Total Eventos Cronológicos: ${_timeline.length}
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            runSpacing: 10,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1289,7 +1716,9 @@ Total Eventos Cronológicos: ${_timeline.length}
                   Text('Cliente: ${sale.clienteNombre}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
                 ],
               ),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
                 children: [
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
@@ -1301,7 +1730,6 @@ Total Eventos Cronológicos: ${_timeline.length}
                     label: const Text('Reimprimir'),
                     onPressed: () => _reprintTicket(sale, _selectedDetails),
                   ),
-                  const SizedBox(width: 8),
                   if (!sale.isCancelado) ...[
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -1312,7 +1740,6 @@ Total Eventos Cronológicos: ${_timeline.length}
                       label: const Text('Devolución'),
                       onPressed: () => _openPartialRefundDialog(sale, _selectedDetails),
                     ),
-                    const SizedBox(width: 8),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFFC62828),

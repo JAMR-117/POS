@@ -5,18 +5,29 @@ import '../controllers/shift_controller.dart';
 class OpenShiftDialog extends StatefulWidget {
   final ShiftController shiftController;
   final String usuarioId;
+  final bool canCancel;
 
   const OpenShiftDialog({
     super.key,
     required this.shiftController,
     this.usuarioId = 'cajero-principal',
+    this.canCancel = false,
   });
 
-  static Future<bool> show(BuildContext context, ShiftController controller) async {
+  static Future<bool> show(
+    BuildContext context,
+    ShiftController controller, {
+    String usuarioId = 'cajero-principal',
+    bool canCancel = false,
+  }) async {
     final res = await showDialog<bool>(
       context: context,
-      barrierDismissible: false,
-      builder: (_) => OpenShiftDialog(shiftController: controller),
+      barrierDismissible: canCancel,
+      builder: (_) => OpenShiftDialog(
+        shiftController: controller,
+        usuarioId: usuarioId,
+        canCancel: canCancel,
+      ),
     );
     return res ?? false;
   }
@@ -64,7 +75,7 @@ class _OpenShiftDialogState extends State<OpenShiftDialog> {
       content: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 400,
-          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
         ),
         child: SingleChildScrollView(
           child: Column(
@@ -95,6 +106,11 @@ class _OpenShiftDialogState extends State<OpenShiftDialog> {
         ),
       ),
       actions: [
+        if (widget.canCancel)
+          TextButton(
+            onPressed: _isProcessing ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Omitir'),
+          ),
         ElevatedButton(
           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1F4E79), foregroundColor: Colors.white),
           onPressed: _isProcessing ? null : _handleOpen,

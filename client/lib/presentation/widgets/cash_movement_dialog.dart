@@ -184,7 +184,7 @@ class _CashMovementDialogState extends State<CashMovementDialog> {
         content: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: 440,
-            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+            maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
           ),
           child: SingleChildScrollView(
             child: Column(

@@ -1,0 +1,63 @@
+# ==============================================================================
+# Caddyfile: Servidor Web Todo-en-Uno (Flutter Web PWA + Backend Go + SSL Automático)
+# Despliegue bajo un Solo Subdominio sin problemas de CORS
+# ==============================================================================
+
+{$DOMAIN:localhost} {
+    # Habilitar compresión moderna para optimizar la transferencia de assets web
+    encode zstd gzip
+
+    # 1. Configuración de Archivos Estáticos de Flutter Web (SPA)
+    root * /srv/web
+
+    # Reglas MIME requeridas para compilación WebAssembly y Workers de SQLite
+    @wasm {
+        path *.wasm
+    }
+    header @wasm Content-Type application/wasm
+
+    @js {
+        path *.js
+    }
+    header @js Content-Type application/javascript
+
+    # Encabezados de aislamiento requeridos para SharedArrayBuffer (SQLite Web Worker / WebAssembly)
+    header {
+        Cross-Origin-Opener-Policy "same-origin"
+        Cross-Origin-Embedder-Policy "credentialless"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "SAMEORIGIN"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    # 2. Proxy Inverso para el Backend Go (API REST y Healthcheck)
+    handle /api/* {
+        reverse_proxy backend:8080 {
+            header_up Host {upstream_hostport}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    handle /health {
+        reverse_proxy backend:8080 {
+            header_up Host {upstream_hostport}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # 3. Enrutador SPA de Flutter Web: sirve index.html para rutas virtuales de la PWA
+    handle {
+        try_files {path} {path}/ /index.html
+        file_server
+    }
+
+    # Registro de accesos
+    log {
+        output stdout
+        format console
+    }
+}

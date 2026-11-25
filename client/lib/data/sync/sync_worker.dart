@@ -241,7 +241,7 @@ class SyncWorker extends ChangeNotifier {
           UPDATE sync_queue 
           SET retry_count = retry_count + 1,
               error_code = ?,
-              sync_status = CASE WHEN retry_count >= 5 THEN 'failed' ELSE 'pending' END
+              sync_status = CASE WHEN (retry_count + 1) >= 5 THEN 'failed' ELSE 'pending' END
           WHERE id = ?
         ''', [errorCode, id]);
       }

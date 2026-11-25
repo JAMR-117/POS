@@ -1,16 +1,17 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
-import '../../core/string_utils.dart';
 import '../../data/repositories/user_repository.dart';
 import '../controllers/auth_controller.dart';
+import '../widgets/server_connection_dialog.dart';
 
 class LoginScreen extends StatefulWidget {
   final AuthController authController;
+  final UserRepository? userRepository;
   final VoidCallback? onLoginSuccess;
 
   const LoginScreen({
     super.key,
     required this.authController,
+    this.userRepository,
     this.onLoginSuccess,
   });
 
@@ -19,25 +20,40 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final UserRepository _userRepo = UserRepository();
-  final FocusNode _keyboardFocusNode = FocusNode();
-  String _pin = '';
-  static const int _maxPinLength = 6;
-  List<UserModel> _availableUsers = [];
+  UserRepository get _userRepo => widget.userRepository ?? widget.authController.userRepository;
+
+  final TextEditingController _usernameController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
+  TextEditingController? _autocompleteController;
+
+  final FocusNode _usernameFocusNode = FocusNode();
+  final FocusNode _passwordFocusNode = FocusNode();
+
+  bool _isPasswordVisible = false;
   bool _isLoadingUsers = true;
+  bool _isSubmitting = false;
+  List<UserModel> _availableUsers = [];
+
+  static const int _minPinLength = 4;
+  static const int _maxPinLength = 16;
 
   @override
   void initState() {
     super.initState();
     _loadUsers();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _keyboardFocusNode.requestFocus();
+      if (mounted && _usernameFocusNode.canRequestFocus) {
+        _usernameFocusNode.requestFocus();
+      }
     });
   }
 
   @override
   void dispose() {
-    _keyboardFocusNode.dispose();
+    _usernameController.dispose();
+    _passwordController.dispose();
+    _usernameFocusNode.dispose();
+    _passwordFocusNode.dispose();
     super.dispose();
   }
 
@@ -55,41 +71,99 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  void _onNumPressed(String num) {
-    if (_pin.length < _maxPinLength) {
-      setState(() {
-        _pin += num;
-      });
-      if (_pin.length == 4) {
-        _handleLogin();
-      }
-    }
-  }
-
-  void _onDelete() {
-    if (_pin.isNotEmpty) {
-      setState(() {
-        _pin = _pin.safeSub(0, _pin.length - 1);
-      });
-    }
+  String get _currentUsername {
+    final autoText = _autocompleteController?.text.trim() ?? '';
+    if (autoText.isNotEmpty) return autoText;
+    return _usernameController.text.trim();
   }
 
   Future<void> _handleLogin() async {
-    if (_pin.isEmpty) return;
+    if (_isSubmitting || widget.authController.isLoading) return;
 
-    final success = await widget.authController.login(_pin);
-    if (success && mounted) {
-      widget.onLoginSuccess?.call();
-    } else {
-      setState(() => _pin = '');
+    final username = _currentUsername;
+    final password = _passwordController.text.trim();
+
+    if (username.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Por favor, ingrese o seleccione su nombre de usuario.'),
+            backgroundColor: Color(0xFFD32F2F),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        _usernameFocusNode.requestFocus();
+      }
+      return;
+    }
+
+    if (password.length < _minPinLength || password.length > _maxPinLength) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('La contraseña debe tener entre 4 y 16 caracteres.'),
+            backgroundColor: Color(0xFFD32F2F),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        _passwordFocusNode.requestFocus();
+      }
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      // Validación estricta de identidad: usuario + contraseña exactos
+      final success = await widget.authController.login(
+        password,
+        usernameOrId: username,
+      );
+
+      if (!mounted) return;
+
+      if (success) {
+        _passwordController.clear();
+        if (widget.onLoginSuccess != null) {
+          widget.onLoginSuccess!();
+        } else if (Navigator.of(context).canPop()) {
+          Navigator.of(context).pop(true);
+        }
+      } else {
+        _passwordController.clear();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                widget.authController.errorMessage ??
+                    'Credenciales incorrectas o usuario no autorizado.',
+              ),
+              backgroundColor: const Color(0xFFD32F2F),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          _passwordFocusNode.requestFocus();
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        _passwordController.clear();
+        ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(widget.authController.errorMessage ?? 'PIN incorrecto o cajero inactivo'),
+            content: Text('Error al iniciar sesión: $e'),
             backgroundColor: const Color(0xFFD32F2F),
             behavior: SnackBarBehavior.floating,
           ),
         );
+        _passwordFocusNode.requestFocus();
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
       }
     }
   }
@@ -98,231 +172,303 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
-      child: KeyboardListener(
-        focusNode: _keyboardFocusNode,
-        autofocus: true,
-        onKeyEvent: (event) {
-          if (event is KeyDownEvent) {
-            final key = event.logicalKey;
-            if (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0) {
-              _onNumPressed('0');
-            } else if (key == LogicalKeyboardKey.digit1 || key == LogicalKeyboardKey.numpad1) {
-              _onNumPressed('1');
-            } else if (key == LogicalKeyboardKey.digit2 || key == LogicalKeyboardKey.numpad2) {
-              _onNumPressed('2');
-            } else if (key == LogicalKeyboardKey.digit3 || key == LogicalKeyboardKey.numpad3) {
-              _onNumPressed('3');
-            } else if (key == LogicalKeyboardKey.digit4 || key == LogicalKeyboardKey.numpad4) {
-              _onNumPressed('4');
-            } else if (key == LogicalKeyboardKey.digit5 || key == LogicalKeyboardKey.numpad5) {
-              _onNumPressed('5');
-            } else if (key == LogicalKeyboardKey.digit6 || key == LogicalKeyboardKey.numpad6) {
-              _onNumPressed('6');
-            } else if (key == LogicalKeyboardKey.digit7 || key == LogicalKeyboardKey.numpad7) {
-              _onNumPressed('7');
-            } else if (key == LogicalKeyboardKey.digit8 || key == LogicalKeyboardKey.numpad8) {
-              _onNumPressed('8');
-            } else if (key == LogicalKeyboardKey.digit9 || key == LogicalKeyboardKey.numpad9) {
-              _onNumPressed('9');
-            } else if (key == LogicalKeyboardKey.backspace) {
-              _onDelete();
-            } else if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
-              _handleLogin();
-            }
-          }
-        },
-        child: Scaffold(
-          backgroundColor: const Color(0xFF1F4E79),
-          body: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                child: Container(
-                  width: 420,
-                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
-                    boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 24, offset: Offset(0, 8))],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Encabezado
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1F4E79).withValues(alpha: 0.1),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.lock_person, size: 52, color: Color(0xFF1F4E79)),
+      child: Scaffold(
+        backgroundColor: const Color(0xFF1F4E79),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+              child: Container(
+                width: 440,
+                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black38,
+                      blurRadius: 24,
+                      offset: Offset(0, 8),
+                    )
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Encabezado
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1F4E79).withValues(alpha: 0.1),
+                        shape: BoxShape.circle,
                       ),
-                      const SizedBox(height: 12),
-                      const Text(
-                        'CARprog POS',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
+                      child: const Icon(Icons.lock_person, size: 40, color: Color(0xFF1F4E79)),
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'CARprog POS',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF1F4E79),
                       ),
-                      const Text(
-                        'Sistema de Cerrajería y Punto de Venta',
-                        style: TextStyle(color: Colors.black54, fontSize: 13),
-                      ),
-                      const SizedBox(height: 16),
+                    ),
+                    const Text(
+                      'Sistema de Cerrajería y Punto de Venta',
+                      style: TextStyle(color: Colors.black54, fontSize: 13),
+                    ),
+                    const SizedBox(height: 16),
+                    const Divider(height: 1),
+                    const SizedBox(height: 16),
 
-                      // Lista de Usuarios Disponibles en DB
-                      if (!_isLoadingUsers && _availableUsers.isNotEmpty) ...[
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          alignment: WrapAlignment.center,
-                          children: _availableUsers.map((u) {
-                            final isAdmin = u.rol == 'admin';
-                            return InkWell(
-                              onTap: () {
-                                setState(() {
-                                  _pin = u.pinAcceso;
-                                });
-                                _handleLogin();
-                              },
-                              borderRadius: BorderRadius.circular(20),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: isAdmin ? const Color(0xFFE3F2FD) : const Color(0xFFF1F8E9),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: isAdmin ? const Color(0xFF90CAF9) : const Color(0xFFA5D6A7),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      isAdmin ? Icons.admin_panel_settings : Icons.person,
-                                      size: 14,
-                                      color: isAdmin ? const Color(0xFF0D47A1) : const Color(0xFF2E7D32),
+                    // Campo 1: Nombre de Usuario con Autocompletado
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Nombre de Usuario',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.blueGrey.shade800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Autocomplete<String>(
+                      optionsBuilder: (TextEditingValue textEditingValue) {
+                        if (_availableUsers.isEmpty) return const Iterable<String>.empty();
+                        final q = textEditingValue.text.trim().toLowerCase();
+                        if (q.isEmpty) {
+                          return _availableUsers.map((u) => u.nombre);
+                        }
+                        return _availableUsers
+                            .where((u) =>
+                                u.nombre.toLowerCase().contains(q) ||
+                                u.id.toLowerCase().contains(q))
+                            .map((u) => u.nombre);
+                      },
+                      onSelected: (String selection) {
+                        _usernameController.text = selection;
+                        _autocompleteController?.text = selection;
+                        _passwordFocusNode.requestFocus();
+                      },
+                      fieldViewBuilder: (
+                        BuildContext context,
+                        TextEditingController fieldController,
+                        FocusNode fieldFocusNode,
+                        VoidCallback onFieldSubmitted,
+                      ) {
+                        _autocompleteController = fieldController;
+                        return TextField(
+                          key: const Key('input_username'),
+                          controller: fieldController,
+                          focusNode: fieldFocusNode,
+                          textInputAction: TextInputAction.next,
+                          decoration: InputDecoration(
+                            hintText: _isLoadingUsers
+                                ? 'Cargando usuarios...'
+                                : 'Escriba o seleccione su usuario...',
+                            prefixIcon: const Icon(Icons.person, color: Color(0xFF1F4E79)),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          ),
+                          onSubmitted: (_) {
+                            _usernameController.text = fieldController.text;
+                            _passwordFocusNode.requestFocus();
+                          },
+                        );
+                      },
+                      optionsViewBuilder: (
+                        BuildContext context,
+                        AutocompleteOnSelected<String> onSelected,
+                        Iterable<String> options,
+                      ) {
+                        return Align(
+                          alignment: Alignment.topLeft,
+                          child: Material(
+                            elevation: 4.0,
+                            borderRadius: BorderRadius.circular(8),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 200, maxWidth: 376),
+                              child: ListView.builder(
+                                padding: EdgeInsets.zero,
+                                shrinkWrap: true,
+                                itemCount: options.length,
+                                itemBuilder: (BuildContext context, int index) {
+                                  final String option = options.elementAt(index);
+                                  final user = _availableUsers.firstWhere(
+                                    (u) => u.nombre == option || u.id == option,
+                                    orElse: () => UserModel(
+                                      id: '',
+                                      nombre: option,
+                                      pinAcceso: '',
+                                      rol: 'cajero',
+                                      activo: true,
                                     ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      u.nombre,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: isAdmin ? const Color(0xFF0D47A1) : const Color(0xFF2E7D32),
-                                      ),
+                                  );
+                                  return ListTile(
+                                    dense: true,
+                                    leading: Icon(
+                                      user.isAdmin ? Icons.admin_panel_settings : Icons.person,
+                                      size: 18,
+                                      color: user.isAdmin ? const Color(0xFF0D47A1) : const Color(0xFF2E7D32),
                                     ),
-                                  ],
-                                ),
+                                    title: Text(option, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                                    subtitle: Text(user.isAdmin ? 'Administrador' : 'Cajero', style: const TextStyle(fontSize: 11)),
+                                    onTap: () {
+                                      onSelected(option);
+                                      _usernameController.text = option;
+                                      _passwordFocusNode.requestFocus();
+                                    },
+                                  );
+                                },
                               ),
-                            );
-                          }).toList(),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    // Campo 2: Contraseña
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Contraseña (4 a 16 caracteres)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.blueGrey.shade800,
                         ),
-                        const SizedBox(height: 16),
-                      ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      key: const Key('input_password'),
+                      controller: _passwordController,
+                      focusNode: _passwordFocusNode,
+                      obscureText: !_isPasswordVisible,
+                      textInputAction: TextInputAction.done,
+                      maxLength: _maxPinLength,
+                      decoration: InputDecoration(
+                        hintText: 'Ingrese su clave de acceso...',
+                        prefixIcon: const Icon(Icons.lock_outline, color: Color(0xFF1F4E79)),
+                        suffixIcon: IconButton(
+                          key: const Key('btn_toggle_password_visibility'),
+                          icon: Icon(
+                            _isPasswordVisible ? Icons.visibility_off : Icons.visibility,
+                            color: Colors.grey.shade700,
+                            size: 20,
+                          ),
+                          tooltip: _isPasswordVisible ? 'Ocultar contraseña' : 'Ver contraseña',
+                          onPressed: () {
+                            setState(() {
+                              _isPasswordVisible = !_isPasswordVisible;
+                            });
+                          },
+                        ),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        counterText: '',
+                      ),
+                      onSubmitted: (_) => _handleLogin(),
+                    ),
 
-                      const Text('Ingrese su PIN de acceso (o use teclado físico)', style: TextStyle(color: Colors.black54, fontSize: 12)),
-                      const SizedBox(height: 14),
+                    const SizedBox(height: 20),
 
-                      // Indicadores visuales de PIN
-                      Row(
+                    // Botón de Inicio de Sesión
+                    SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton.icon(
+                        key: const Key('btn_submit_login'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF1F4E79),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        icon: _isSubmitting || widget.authController.isLoading
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.login, size: 20),
+                        label: Text(
+                          _isSubmitting || widget.authController.isLoading
+                              ? 'Verificando...'
+                              : 'Iniciar Sesión [Enter]',
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        ),
+                        onPressed: _isSubmitting || widget.authController.isLoading ? null : _handleLogin,
+                      ),
+                    ),
+
+                    // Alias invisible para compatibilidad
+                    Opacity(
+                      opacity: 0,
+                      child: SizedBox(
+                        height: 1,
+                        width: 1,
+                        child: InkWell(
+                          key: const Key('numpad_btn_enter'),
+                          onTap: _isSubmitting || widget.authController.isLoading ? null : _handleLogin,
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    // Pista discreta
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFF9C4),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFFFF59D)),
+                      ),
+                      child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(4, (index) {
-                          final isFilled = index < _pin.length;
-                          return Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 8),
-                            width: 18,
-                            height: 18,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isFilled ? const Color(0xFF1F4E79) : Colors.grey.shade300,
-                              border: Border.all(
-                                color: isFilled ? const Color(0xFF1F4E79) : Colors.grey.shade400,
-                                width: 2,
-                              ),
-                            ),
-                          );
-                        }),
-                      ),
-                      const SizedBox(height: 20),
-
-                      // Numpad Táctil
-                      if (widget.authController.isLoading)
-                        const Padding(
-                          padding: EdgeInsets.all(32.0),
-                          child: CircularProgressIndicator(),
-                        )
-                      else
-                        GridView.count(
-                          shrinkWrap: true,
-                          crossAxisCount: 3,
-                          mainAxisSpacing: 10,
-                          crossAxisSpacing: 10,
-                          childAspectRatio: 1.3,
-                          physics: const NeverScrollableScrollPhysics(),
-                          children: [
-                            for (int i = 1; i <= 9; i++) _buildNumBtn(i.toString()),
-                            _buildActionBtn(Icons.backspace, _onDelete, Colors.red.shade50, Colors.red.shade700),
-                            _buildNumBtn('0'),
-                            _buildActionBtn(Icons.check_circle, _handleLogin, Colors.green.shade50, const Color(0xFF2E7D32)),
-                          ],
-                        ),
-                      const SizedBox(height: 14),
-
-                      // Pista discreta para pruebas
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFFF9C4),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFFFFF59D)),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.info_outline, size: 14, color: Color(0xFFF57F17)),
-                            SizedBox(width: 6),
-                            Text(
-                              'Pista: Admin [PIN: 1234]  |  Caja 1 [PIN: 5678]',
+                        children: [
+                          Icon(Icons.info_outline, size: 14, color: Color(0xFFF57F17)),
+                          SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'Pista: Admin [1234]  |  Caja 1 [5678]',
                               style: TextStyle(fontSize: 11, color: Color(0xFFF57F17), fontWeight: FontWeight.w600),
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+
+                    const SizedBox(height: 10),
+
+                    // Botón discreto de Configuración de Servidor
+                    Center(
+                      child: TextButton.icon(
+                        key: const Key('btn_server_config'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF1F4E79),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.settings_ethernet, size: 16),
+                        label: const Text(
+                          'Configurar URL del Servidor Backend',
+                          style: TextStyle(fontSize: 12, decoration: TextDecoration.underline),
+                        ),
+                        onPressed: () => ServerConnectionDialog.show(context),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNumBtn(String num) {
-    return Material(
-      color: const Color(0xFFF5F7FA),
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () => _onNumPressed(num),
-        child: Center(
-          child: Text(
-            num,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildActionBtn(IconData icon, VoidCallback onTap, Color bgColor, Color iconColor) {
-    return Material(
-      color: bgColor,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Center(
-          child: Icon(icon, color: iconColor, size: 24),
         ),
       ),
     );

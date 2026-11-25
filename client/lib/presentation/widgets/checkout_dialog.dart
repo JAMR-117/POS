@@ -28,11 +28,13 @@ class CheckoutResult {
 class CheckoutDialog extends StatefulWidget {
   final CartController cartController;
   final String corteCajaId;
+  final ClientRepository? clientRepository;
 
   const CheckoutDialog({
     super.key,
     required this.cartController,
     required this.corteCajaId,
+    this.clientRepository,
   });
 
   @override
@@ -51,7 +53,7 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
   final FocusNode _transferFocusNode = FocusNode();
   final FocusNode _creditFocusNode = FocusNode();
 
-  final ClientRepository _clientRepo = ClientRepository();
+  late final ClientRepository _clientRepo;
   Cliente? _currentClient;
 
   bool _roundCents = true;
@@ -61,6 +63,8 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
   @override
   void initState() {
     super.initState();
+    _roundCents = widget.cartController.redondeoHabilitado;
+    _clientRepo = widget.clientRepository ?? ClientRepository();
     final total = widget.cartController.total;
     // Por defecto sugerir redondeo si es en efectivo según 3 rangos comerciales (.10 / .50 / .60)
     final initialCash = _roundCents ? calcularRedondeoEfectivo(total) : total;
@@ -270,40 +274,54 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'LIQUIDACIÓN DE TICKET',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-                    ),
-                    Row(
-                      children: [
-                        Icon(
-                          isPublicClient ? Icons.storefront : Icons.person,
-                          size: 14,
-                          color: isPublicClient ? Colors.grey : const Color(0xFF1F4E79),
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          widget.cartController.currentClientNombre,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isPublicClient ? Colors.grey : const Color(0xFF1F4E79)),
-                        ),
-                        if (_currentClient != null && _currentClient!.limiteCredito > 0)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 6.0),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'LIQUIDACIÓN DE TICKET',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                      ),
+                      Row(
+                        children: [
+                          Icon(
+                            isPublicClient ? Icons.storefront : Icons.person,
+                            size: 14,
+                            color: isPublicClient ? Colors.grey : const Color(0xFF1F4E79),
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
                             child: Text(
-                              '(Límite Crédito: \$${_currentClient!.limiteCredito.toStringAsFixed(2)} | Deuda: \$${_currentClient!.saldoDeudor.toStringAsFixed(2)})',
-                              style: const TextStyle(fontSize: 10, color: Colors.blueGrey),
+                              widget.cartController.currentClientNombre,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: isPublicClient ? Colors.grey : const Color(0xFF1F4E79)),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                      ],
-                    ),
-                  ],
+                          if (_currentClient != null && _currentClient!.limiteCredito > 0)
+                            Flexible(
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 6.0),
+                                child: Text(
+                                  '(Límite Crédito: \$${_currentClient!.limiteCredito.toStringAsFixed(2)} | Deuda: \$${_currentClient!.saldoDeudor.toStringAsFixed(2)})',
+                                  style: const TextStyle(fontSize: 10, color: Colors.blueGrey),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-                Text(
-                  r'$' + _effectiveTotalDue.toStringAsFixed(2),
-                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
+                const SizedBox(width: 8),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    r'$' + _effectiveTotalDue.toStringAsFixed(2),
+                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
+                  ),
                 ),
               ],
             ),
@@ -311,7 +329,7 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
           content: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 480,
-              maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+              maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.85,
             ),
             child: SingleChildScrollView(
               child: Column(
@@ -408,6 +426,7 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
                             ),
                           ),
                           Switch(
+                            key: const Key('checkout_round_cents_switch'),
                             value: _roundCents,
                             activeTrackColor: const Color(0xFF2E7D32),
                             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -504,16 +523,18 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('Total a Cobrar:', style: TextStyle(fontWeight: FontWeight.w600)),
-                            Text(r'$' + _effectiveTotalDue.toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                            const Flexible(child: Text('Total a Cobrar:', style: TextStyle(fontWeight: FontWeight.w600))),
+                            const SizedBox(width: 8),
+                            FittedBox(fit: BoxFit.scaleDown, child: Text(r'$' + _effectiveTotalDue.toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
                           ],
                         ),
                         const SizedBox(height: 4),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text('Total Pagado:', style: TextStyle(fontWeight: FontWeight.w600)),
-                            Text(r'$' + _totalPaid.toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.bold)),
+                            const Flexible(child: Text('Total Pagado:', style: TextStyle(fontWeight: FontWeight.w600))),
+                            const SizedBox(width: 8),
+                            FittedBox(fit: BoxFit.scaleDown, child: Text(r'$' + _totalPaid.toStringAsFixed(2), style: const TextStyle(fontWeight: FontWeight.bold))),
                           ],
                         ),
                         const SizedBox(height: 4),
@@ -521,16 +542,18 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Faltante por cubrir:', style: TextStyle(color: Color(0xFFD32F2F), fontWeight: FontWeight.bold)),
-                              Text(r'-$' + _remaining.toStringAsFixed(2), style: const TextStyle(color: Color(0xFFD32F2F), fontWeight: FontWeight.bold)),
+                              const Flexible(child: Text('Faltante por cubrir:', style: TextStyle(color: Color(0xFFD32F2F), fontWeight: FontWeight.bold))),
+                              const SizedBox(width: 8),
+                              FittedBox(fit: BoxFit.scaleDown, child: Text(r'-$' + _remaining.toStringAsFixed(2), style: const TextStyle(color: Color(0xFFD32F2F), fontWeight: FontWeight.bold))),
                             ],
                           ),
                         if (_change > 0)
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Cambio a Entregar:', style: TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.bold, fontSize: 16)),
-                              Text(r'$' + _change.toStringAsFixed(2), style: const TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.bold, fontSize: 18)),
+                              const Flexible(child: Text('Cambio a Entregar:', style: TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.bold, fontSize: 16))),
+                              const SizedBox(width: 8),
+                              FittedBox(fit: BoxFit.scaleDown, child: Text(r'$' + _change.toStringAsFixed(2), style: const TextStyle(color: Color(0xFF2E7D32), fontWeight: FontWeight.bold, fontSize: 18))),
                             ],
                           ),
                       ],

@@ -211,7 +211,7 @@ class _EditServiceLineDialogState extends State<EditServiceLineDialog> {
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: 540,
-          maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+          maxHeight: (MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom) * 0.88,
         ),
         child: Padding(
           padding: const EdgeInsets.all(20.0),

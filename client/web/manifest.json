@@ -1,12 +1,12 @@
 {
-    "name": "client",
-    "short_name": "client",
+    "name": "POS CARprog - Punto de Venta",
+    "short_name": "POS CARprog",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#ECEFF1",
+    "theme_color": "#1F4E79",
+    "description": "Sistema de Punto de Venta Offline-First con Gestión de Caja, Facturación e Inventario",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

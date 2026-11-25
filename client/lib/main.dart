@@ -14,6 +14,7 @@ import 'data/sync/sync_api_client.dart';
 import 'data/sync/sync_worker.dart';
 import 'data/inventory/inventory_api_client.dart';
 import 'data/hardware/printer_service.dart';
+import 'core/config/api_config_service.dart';
 
 // Controladores Reactivos
 import 'presentation/controllers/cart_controller.dart';
@@ -33,24 +34,33 @@ void main() async {
     databaseFactory = databaseFactoryFfiWeb;
   }
 
-  // 2. Inicialización de la base de datos local
+  // 2. Inicialización de la base de datos local y configuración de API
   final dbHelper = DatabaseHelper.instance;
   await dbHelper.database;
+  await ApiConfigService.instance.init();
+  final apiConfig = ApiConfigService.instance;
 
   // 3. Instanciación de repositorios
   final salesRepo = SalesRepository(dbHelper: dbHelper);
   final shiftRepo = ShiftRepository(dbHelper: dbHelper);
 
-  // 4. Servicios de Red y Sincronización (Outbox)
-  final syncApiClient = SyncApiClient(baseUrl: 'http://127.0.0.1:8080');
+  // 4. Servicios de Red y Sincronización (Outbox) con URL dinámica
+  final syncApiClient = SyncApiClient(baseUrl: apiConfig.baseUrl);
   final syncWorker = SyncWorker(dbHelper: dbHelper, apiClient: syncApiClient);
   syncWorker.start();
 
   // 5. Módulo de Analítica e Inventario Predictivo (BI)
-  final inventoryApiClient = InventoryApiClient(baseUrl: 'http://127.0.0.1:8080');
+  final inventoryApiClient = InventoryApiClient(baseUrl: apiConfig.baseUrl);
 
   // 6. Servicio de Impresión Térmica ESC/POS (Carga persistente de Windows Spooler / Red)
   final printerService = PrinterService();
+
+  // Escucha activa de cambios en la configuración de la URL del Backend
+  apiConfig.addListener(() {
+    syncApiClient.updateBaseUrl(apiConfig.baseUrl);
+    inventoryApiClient.updateBaseUrl(apiConfig.baseUrl);
+    printerService.updateBackendUrl(apiConfig.baseUrl);
+  });
 
   // 7. Controladores de Estado
   final cartController = CartController(salesRepository: salesRepo);
@@ -105,10 +115,12 @@ class PosApp extends StatelessWidget {
         builder: (context, _) {
           if (!authController.isAuthenticated) {
             return LoginScreen(
+              key: const ValueKey('login_screen'),
               authController: authController,
             );
           }
           return PosScreen(
+            key: ValueKey('pos_screen_${authController.currentUser?.id ?? "active"}'),
             cartController: cartController,
             syncWorker: syncWorker,
             alertsController: alertsController,

@@ -8,11 +8,13 @@ import '../controllers/shift_controller.dart';
 class ClientsScreen extends StatefulWidget {
   final ShiftController shiftController;
   final bool showAppBar;
+  final ClientRepository? clientRepository;
 
   const ClientsScreen({
     super.key,
     required this.shiftController,
     this.showAppBar = true,
+    this.clientRepository,
   });
 
   @override
@@ -20,7 +22,7 @@ class ClientsScreen extends StatefulWidget {
 }
 
 class _ClientsScreenState extends State<ClientsScreen> {
-  final ClientRepository _repo = ClientRepository();
+  late final ClientRepository _repo;
   List<Cliente> _clients = [];
   Cliente? _selectedClient;
   bool _isLoading = true;
@@ -30,6 +32,7 @@ class _ClientsScreenState extends State<ClientsScreen> {
   @override
   void initState() {
     super.initState();
+    _repo = widget.clientRepository ?? ClientRepository();
     _loadClients();
   }
 
@@ -534,29 +537,63 @@ class _ClientsScreenState extends State<ClientsScreen> {
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.all(12.0),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      labelText: 'Buscar por Nombre, Teléfono o RFC...',
-                      prefixIcon: Icon(Icons.search),
-                      border: OutlineInputBorder(),
-                      isDense: true,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isNarrow = constraints.maxWidth < 600;
+                if (isNarrow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        decoration: const InputDecoration(
+                          labelText: 'Buscar por Nombre, Teléfono o RFC...',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (val) => _loadClients(val),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilterChip(
+                          label: const Text('Solo con Saldo Deudor'),
+                          selected: _soloDeudores,
+                          onSelected: (val) {
+                            setState(() => _soloDeudores = val);
+                            _loadClients(_currentQuery);
+                          },
+                        ),
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        decoration: const InputDecoration(
+                          labelText: 'Buscar por Nombre, Teléfono o RFC...',
+                          prefixIcon: Icon(Icons.search),
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (val) => _loadClients(val),
+                      ),
                     ),
-                    onChanged: (val) => _loadClients(val),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                FilterChip(
-                  label: const Text('Solo con Saldo Deudor'),
-                  selected: _soloDeudores,
-                  onSelected: (val) {
-                    setState(() => _soloDeudores = val);
-                    _loadClients(_currentQuery);
-                  },
-                ),
-              ],
+                    const SizedBox(width: 12),
+                    FilterChip(
+                      label: const Text('Solo con Saldo Deudor'),
+                      selected: _soloDeudores,
+                      onSelected: (val) {
+                        setState(() => _soloDeudores = val);
+                        _loadClients(_currentQuery);
+                      },
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           Expanded(
@@ -564,80 +601,228 @@ class _ClientsScreenState extends State<ClientsScreen> {
                 ? const Center(child: CircularProgressIndicator())
                 : _clients.isEmpty
                     ? const Center(child: Text('No hay clientes registrados o coincidentes.'))
-                    : ListView.separated(
-                        itemCount: _clients.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final c = _clients[index];
-                          final hasDebt = c.saldoDeudor > 0;
-                          final isSelected = _selectedClient?.id == c.id;
-                          return ListTile(
-                            selected: isSelected,
-                            selectedTileColor: const Color(0xFFE3F2FD),
-                            onTap: () => setState(() => _selectedClient = c),
-                            leading: CircleAvatar(
-                              backgroundColor: hasDebt ? Colors.red.shade100 : const Color(0xFF1F4E79).withValues(alpha: 0.1),
-                              child: Icon(Icons.person, color: hasDebt ? Colors.red.shade800 : const Color(0xFF1F4E79)),
-                            ),
-                            title: Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    c.nombre,
-                                    style: const TextStyle(fontWeight: FontWeight.bold),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                    : LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isMobile = constraints.maxWidth < 600;
+
+                          if (isMobile) {
+                            return ListView.separated(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              itemCount: _clients.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final c = _clients[index];
+                                final hasDebt = c.saldoDeudor > 0;
+                                final isSelected = _selectedClient?.id == c.id;
+
+                                return Card(
+                                  elevation: isSelected ? 3 : 1,
+                                  color: isSelected ? const Color(0xFFE3F2FD) : Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                    side: BorderSide(
+                                      color: isSelected ? const Color(0xFF1F4E79) : Colors.grey.shade300,
+                                      width: isSelected ? 1.5 : 1.0,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: Colors.blue.shade50,
-                                    borderRadius: BorderRadius.circular(3),
-                                  ),
-                                  child: Text(
-                                    c.tarifaPreferencial,
-                                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.blue.shade900),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            subtitle: Text('Tel: ${c.telefono ?? "Sin teléfono"} | RFC: ${c.rfcODni ?? "Sin RFC"}'),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.end,
-                                  children: [
-                                    Text(
-                                      '\$${c.saldoDeudor.toStringAsFixed(2)}',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.bold,
-                                        color: hasDebt ? Colors.red.shade700 : Colors.green.shade700,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () => setState(() => _selectedClient = c),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(12.0),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              CircleAvatar(
+                                                backgroundColor: hasDebt ? Colors.red.shade100 : const Color(0xFF1F4E79).withValues(alpha: 0.1),
+                                                child: Icon(Icons.person, color: hasDebt ? Colors.red.shade800 : const Color(0xFF1F4E79)),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      c.nombre,
+                                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                                                      maxLines: 2,
+                                                      overflow: TextOverflow.ellipsis,
+                                                    ),
+                                                    const SizedBox(height: 4),
+                                                    Row(
+                                                      children: [
+                                                        Container(
+                                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                                          decoration: BoxDecoration(
+                                                            color: Colors.blue.shade50,
+                                                            borderRadius: BorderRadius.circular(3),
+                                                          ),
+                                                          child: Text(
+                                                            c.tarifaPreferencial,
+                                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.blue.shade900),
+                                                          ),
+                                                        ),
+                                                        if (c.rfcODni != null && c.rfcODni!.isNotEmpty) ...[
+                                                          const SizedBox(width: 6),
+                                                          Text(
+                                                            'RFC: ${c.rfcODni}',
+                                                            style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                                                          ),
+                                                        ],
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Column(
+                                                crossAxisAlignment: CrossAxisAlignment.end,
+                                                children: [
+                                                  Text(
+                                                    '\$${c.saldoDeudor.toStringAsFixed(2)}',
+                                                    style: TextStyle(
+                                                      fontSize: 15,
+                                                      fontWeight: FontWeight.bold,
+                                                      color: hasDebt ? Colors.red.shade700 : Colors.green.shade700,
+                                                    ),
+                                                  ),
+                                                  Text(
+                                                    hasDebt ? 'Deuda activa' : 'Al corriente',
+                                                    style: TextStyle(fontSize: 10, color: hasDebt ? Colors.red : Colors.grey),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 8),
+                                          if (c.telefono != null && c.telefono!.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(bottom: 6.0),
+                                              child: Row(
+                                                children: [
+                                                  const Icon(Icons.phone, size: 14, color: Colors.blueGrey),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    c.telefono!,
+                                                    style: const TextStyle(fontSize: 12, color: Colors.black87),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          const Divider(height: 8),
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.end,
+                                            children: [
+                                              TextButton.icon(
+                                                style: TextButton.styleFrom(
+                                                  minimumSize: const Size(48, 48),
+                                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                                  foregroundColor: const Color(0xFF1F4E79),
+                                                ),
+                                                icon: const Icon(Icons.receipt_long, size: 18),
+                                                label: const Text('Estado Cuenta', style: TextStyle(fontSize: 12)),
+                                                onPressed: () => _showStatementDialog(c),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              IconButton(
+                                                style: IconButton.styleFrom(
+                                                  minimumSize: const Size(48, 48),
+                                                ),
+                                                icon: const Icon(Icons.edit, color: Colors.grey, size: 20),
+                                                tooltip: 'Editar Datos',
+                                                onPressed: () => _showClientFormDialog(c),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
                                       ),
                                     ),
-                                    Text(
-                                      hasDebt ? 'Deuda activa' : 'Al corriente',
-                                      style: TextStyle(fontSize: 10, color: hasDebt ? Colors.red : Colors.grey),
+                                  ),
+                                );
+                              },
+                            );
+                          }
+
+                          return ListView.separated(
+                            itemCount: _clients.length,
+                            separatorBuilder: (_, __) => const Divider(height: 1),
+                            itemBuilder: (context, index) {
+                              final c = _clients[index];
+                              final hasDebt = c.saldoDeudor > 0;
+                              final isSelected = _selectedClient?.id == c.id;
+                              return ListTile(
+                                selected: isSelected,
+                                selectedTileColor: const Color(0xFFE3F2FD),
+                                onTap: () => setState(() => _selectedClient = c),
+                                leading: CircleAvatar(
+                                  backgroundColor: hasDebt ? Colors.red.shade100 : const Color(0xFF1F4E79).withValues(alpha: 0.1),
+                                  child: Icon(Icons.person, color: hasDebt ? Colors.red.shade800 : const Color(0xFF1F4E79)),
+                                ),
+                                title: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        c.nombre,
+                                        style: const TextStyle(fontWeight: FontWeight.bold),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: Colors.blue.shade50,
+                                        borderRadius: BorderRadius.circular(3),
+                                      ),
+                                      child: Text(
+                                        c.tarifaPreferencial,
+                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.blue.shade900),
+                                      ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(width: 12),
-                                IconButton(
-                                  icon: const Icon(Icons.receipt_long, color: Color(0xFF1F4E79)),
-                                  tooltip: 'Estado de Cuenta / Historial',
-                                  onPressed: () => _showStatementDialog(c),
+                                subtitle: Text('Tel: ${c.telefono ?? "Sin teléfono"} | RFC: ${c.rfcODni ?? "Sin RFC"}'),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Column(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      children: [
+                                        Text(
+                                          '\$${c.saldoDeudor.toStringAsFixed(2)}',
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                            color: hasDebt ? Colors.red.shade700 : Colors.green.shade700,
+                                          ),
+                                        ),
+                                        Text(
+                                          hasDebt ? 'Deuda activa' : 'Al corriente',
+                                          style: TextStyle(fontSize: 10, color: hasDebt ? Colors.red : Colors.grey),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(width: 12),
+                                    IconButton(
+                                      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                                      icon: const Icon(Icons.receipt_long, color: Color(0xFF1F4E79)),
+                                      tooltip: 'Estado de Cuenta / Historial',
+                                      onPressed: () => _showStatementDialog(c),
+                                    ),
+                                    IconButton(
+                                      style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+                                      icon: const Icon(Icons.edit, color: Colors.grey),
+                                      tooltip: 'Editar Datos',
+                                      onPressed: () => _showClientFormDialog(c),
+                                    ),
+                                  ],
                                 ),
-                                IconButton(
-                                  icon: const Icon(Icons.edit, color: Colors.grey),
-                                  tooltip: 'Editar Datos',
-                                  onPressed: () => _showClientFormDialog(c),
-                                ),
-                              ],
-                            ),
+                              );
+                            },
                           );
                         },
                       ),

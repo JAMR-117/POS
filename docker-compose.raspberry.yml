@@ -1,0 +1,112 @@
+# ==============================================================================
+# Docker Compose Optimizado para Raspberry Pi 4 / 5 (Linux arm64)
+# Optimizado con bajo consumo de RAM (< 350 MB total)
+# Soporte opcional de Cloudflare Tunnel para acceso seguro sin abrir puertos en el módem
+# ==============================================================================
+
+version: '3.8'
+
+services:
+  # 1. PostgreSQL 16 ajustado para bajo consumo de memoria RAM (shared_buffers = 64MB)
+  postgres:
+    image: postgres:16-alpine
+    container_name: pos_raspberry_postgres
+    restart: unless-stopped
+    command: >
+      postgres
+      -c shared_buffers=64MB
+      -c effective_cache_size=192MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=16MB
+      -c max_connections=30
+      -c wal_buffers=2MB
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pos_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Debe definir POSTGRES_PASSWORD en el archivo .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pos_db}
+    volumes:
+      - pos_rpi_postgres_data:/var/lib/postgresql/data
+    networks:
+      - pos_rpi_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pos_user} -d ${POSTGRES_DB:-pos_db}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # 2. Servidor de API REST en Go (Binario nativo arm64)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pos_raspberry_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-pos_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-pos_db}?sslmode=disable"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-*}"
+      DB_MAX_CONNS: "15"
+      DB_MIN_CONNS: "2"
+    volumes:
+      - pos_rpi_backend_data:/app/data
+    networks:
+      - pos_rpi_net
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # 3. Servidor Web Caddy: Sirve la PWA y hace Reverse Proxy en red local o vía Túnel
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: pos_raspberry_caddy
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./client/build/web:/srv/web:ro
+      - pos_rpi_caddy_data:/data
+      - pos_rpi_caddy_config:/config
+    networks:
+      - pos_rpi_net
+
+  # 4. (Opcional) Cloudflare Tunnel: Acceso HTTPS global gratuito sin abrir puertos en el módem
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: pos_raspberry_tunnel
+    restart: unless-stopped
+    depends_on:
+      - caddy
+    profiles:
+      - tunnel # Iniciar solo con: docker compose --profile tunnel up -d
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    command: tunnel run
+    networks:
+      - pos_rpi_net
+
+networks:
+  pos_rpi_net:
+    driver: bridge
+
+volumes:
+  pos_rpi_postgres_data:
+    driver: local
+  pos_rpi_backend_data:
+    driver: local
+  pos_rpi_caddy_data:
+    driver: local
+  pos_rpi_caddy_config:
+    driver: local

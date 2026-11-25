@@ -23,6 +23,9 @@ class BusinessConfig {
   // Crédito Global a Clientes
   final bool creditoClientesHabilitado;
 
+  // Redondeo de Efectivo Opcional
+  final bool redondeoHabilitado;
+
   // Plantilla de Ticket Térmico
   final String ticketHeader;
   final String ticketFooter;
@@ -71,6 +74,7 @@ class BusinessConfig {
     this.mayoreoAutoEnabled = true,
     this.mayoreoUmbralGlobal = 5.0,
     this.creditoClientesHabilitado = true,
+    this.redondeoHabilitado = true,
     this.ticketHeader = '¡GRACIAS POR SU PREFERENCIA!',
     this.ticketFooter = 'La nota original se entregará con la mercancía.',
     this.ticketGarantia = 'Garantía de duplicados y programación: 30 días presentando este comprobante.',
@@ -119,6 +123,7 @@ class BusinessConfig {
     bool? mayoreoAutoEnabled,
     double? mayoreoUmbralGlobal,
     bool? creditoClientesHabilitado,
+    bool? redondeoHabilitado,
     String? ticketHeader,
     String? ticketFooter,
     String? ticketGarantia,
@@ -162,6 +167,7 @@ class BusinessConfig {
       mayoreoAutoEnabled: mayoreoAutoEnabled ?? this.mayoreoAutoEnabled,
       mayoreoUmbralGlobal: mayoreoUmbralGlobal ?? this.mayoreoUmbralGlobal,
       creditoClientesHabilitado: creditoClientesHabilitado ?? this.creditoClientesHabilitado,
+      redondeoHabilitado: redondeoHabilitado ?? this.redondeoHabilitado,
       ticketHeader: ticketHeader ?? this.ticketHeader,
       ticketFooter: ticketFooter ?? this.ticketFooter,
       ticketGarantia: ticketGarantia ?? this.ticketGarantia,
@@ -214,6 +220,7 @@ class BusinessConfig {
         mayoreoAutoEnabled: config['mayoreo_auto_enabled'] != 'false',
         mayoreoUmbralGlobal: double.tryParse(config['mayoreo_umbral_global'] ?? '') ?? 5.0,
         creditoClientesHabilitado: config['credito_clientes_habilitado'] != 'false',
+        redondeoHabilitado: config['redondeo_habilitado'] != 'false',
         ticketHeader: config['ticket_header'] ?? '¡GRACIAS POR SU PREFERENCIA!',
         ticketFooter: config['ticket_footer'] ?? 'La nota original se entregará con la mercancía.',
         ticketGarantia: config['ticket_garantia'] ?? 'Garantía de duplicados: 30 días presentando este ticket.',
@@ -231,7 +238,7 @@ class BusinessConfig {
         ticketImprimirImpuestos: config['ticket_imprimir_impuestos'] == 'true',
         ticketAbrirCajon: config['ticket_abrir_cajon'] != 'false',
         ticketMostrarCodigoBarras: config['ticket_mostrar_codigo_barras'] != 'false',
-        permisoDescuentos: config['permiso_cajero_descuentos'] == 'true',
+        permisoDescuentos: config['permiso_cajero_descuentos'] != 'false',
         permisoCancelarTickets: config['permiso_cajero_cancelar'] == 'true',
         permisoDarCredito: config['permiso_cajero_credito'] == 'true',
         permisoVerCostosCompra: config['permiso_cajero_ver_costos'] == 'true',
@@ -270,6 +277,7 @@ class BusinessConfig {
     await db.setConfig('mayoreo_auto_enabled', mayoreoAutoEnabled.toString());
     await db.setConfig('mayoreo_umbral_global', mayoreoUmbralGlobal.toString());
     await db.setConfig('credito_clientes_habilitado', creditoClientesHabilitado.toString());
+    await db.setConfig('redondeo_habilitado', redondeoHabilitado.toString());
 
     await db.setConfig('ticket_header', ticketHeader);
     await db.setConfig('ticket_footer', ticketFooter);
@@ -309,6 +317,7 @@ class BusinessConfig {
     await prefs.setString('logo_base64', logoBase64 ?? '');
     await prefs.setString('ruta_guardado_pdf', rutaGuardadoPdf);
     await prefs.setBool('credito_clientes_habilitado', creditoClientesHabilitado);
+    await prefs.setBool('redondeo_habilitado', redondeoHabilitado);
     await prefs.setString('ticket_font_family', ticketFontFamily);
     await prefs.setString('ticket_font_size', ticketFontSize);
 

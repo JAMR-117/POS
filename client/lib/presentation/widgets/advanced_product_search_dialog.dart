@@ -1,7 +1,9 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/department_theme.dart';
 import '../../data/local/models.dart';
+import '../../data/local/database_helper.dart';
 import '../../data/repositories/product_repository.dart';
 import '../../data/repositories/sales_repository.dart';
 import 'quick_product_form_dialog.dart';
@@ -127,12 +129,13 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
   }
 
   Future<void> _openQuickEdit() async {
-    if (_results.isEmpty || widget.productRepository == null) return;
+    if (_results.isEmpty) return;
+    final repo = widget.productRepository ?? ProductRepository(dbHelper: DatabaseHelper.instance);
     final selected = _results[_selectedIndex];
     final updated = await QuickProductFormDialog.show(
       context,
       selected.codigoBarras ?? selected.sku ?? selected.id,
-      widget.productRepository!,
+      repo,
     );
     if (updated != null && mounted) {
       _performSearch(_searchController.text);
@@ -141,9 +144,10 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
 
   @override
   Widget build(BuildContext context) {
-    final screenSize = MediaQuery.of(context).size;
-    final dialogWidth = screenSize.width * 0.85;
-    final dialogHeight = screenSize.height * 0.85;
+    final mediaQuery = MediaQuery.of(context);
+    final availableHeight = mediaQuery.size.height - mediaQuery.viewInsets.bottom;
+    final dialogWidth = math.min(mediaQuery.size.width * 0.95, 1100.0);
+    final dialogHeight = availableHeight * 0.88;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -258,13 +262,21 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
       );
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: Colors.grey.shade300),
-        borderRadius: BorderRadius.circular(6.0),
-      ),
-      child: Column(
-        children: [
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final tableWidth = math.max(constraints.maxWidth, 1050.0);
+        return Container(
+          decoration: BoxDecoration(
+            border: Border.all(color: Colors.grey.shade300),
+            borderRadius: BorderRadius.circular(6.0),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: tableWidth,
+              height: constraints.maxHeight,
+              child: Column(
+                children: [
           // Header de la tabla
           Container(
             color: const Color(0xFF1F4E79),
@@ -275,7 +287,7 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
                 Expanded(flex: 3, child: Text('DESCRIPCIÓN / PRODUCTO', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
                 SizedBox(width: 140, child: Text('DEPARTAMENTO', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
                 SizedBox(width: 75, child: Text('MARCA', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
-                SizedBox(width: 115, child: Text('MOLDE (EQ.)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
+                SizedBox(width: 125, child: Text('MOLDE (EQ.)', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
                 SizedBox(width: 90, child: Text('UBICACIÓN', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
                 SizedBox(width: 65, child: Text('STOCK', textAlign: TextAlign.center, style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
                 SizedBox(width: 75, child: Text('PÚBLICO', textAlign: TextAlign.right, style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
@@ -306,169 +318,191 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
                     ? 'Servicio'
                     : p.stockActual.toStringAsFixed(p.stockActual % 1 != 0 ? 2 : 0);
 
-                return InkWell(
-                  onTap: () {
-                    setState(() => _selectedIndex = index);
-                  },
-                  onDoubleTap: () {
-                    setState(() => _selectedIndex = index);
-                    _selectCurrent();
-                  },
-                  child: Container(
-                    color: isSelected
-                        ? const Color(0xFF1F4E79).withValues(alpha: 0.12)
-                        : (index.isEven ? Colors.white : const Color(0xFFF9FAFB)),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 95,
-                          child: Text(
-                            p.sku ?? p.codigoBarras ?? '-',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF1F4E79)),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        Expanded(
-                          flex: 3,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                return Container(
+                  color: isSelected
+                      ? const Color(0xFF1F4E79).withValues(alpha: 0.12)
+                      : (index.isEven ? Colors.white : const Color(0xFFF9FAFB)),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      // Sección izquierda clickeable (SKU, Descripción, Departamento, Marca)
+                      Expanded(
+                        child: InkWell(
+                          onTap: () {
+                            setState(() => _selectedIndex = index);
+                          },
+                          onDoubleTap: () {
+                            setState(() => _selectedIndex = index);
+                            _selectCurrent();
+                          },
+                          child: Row(
                             children: [
-                              Text(p.nombre, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13), overflow: TextOverflow.ellipsis),
-                              if (p.descripcion.isNotEmpty && p.descripcion != p.nombre)
-                                Text(
-                                  p.descripcion,
-                                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                              SizedBox(
+                                width: 95,
+                                child: Text(
+                                  p.sku ?? p.codigoBarras ?? '-',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF1F4E79)),
                                   overflow: TextOverflow.ellipsis,
-                                  maxLines: 1,
                                 ),
+                              ),
+                              Expanded(
+                                flex: 3,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(p.nombre, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13), overflow: TextOverflow.ellipsis),
+                                    if (p.descripcion.isNotEmpty && p.descripcion != p.nombre)
+                                      Text(
+                                        p.descripcion,
+                                        style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                        overflow: TextOverflow.ellipsis,
+                                        maxLines: 1,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 140,
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: DepartmentBadge(departamento: p.departamento, compact: true),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 75,
+                                child: Text(
+                                  p.marca ?? '-',
+                                  style: const TextStyle(fontSize: 12),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
-                        SizedBox(
-                          width: 140,
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: DepartmentBadge(departamento: p.departamento, compact: true),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 75,
-                          child: Text(
-                            p.marca ?? '-',
-                            style: const TextStyle(fontSize: 12),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        SizedBox(
-                          width: 115,
-                          child: p.codigoEquivalencia != null && p.codigoEquivalencia!.isNotEmpty
-                              ? Tooltip(
-                                  message: 'Ver variantes y alternativas de Molde: ${p.codigoEquivalencia}',
-                                  child: Material(
-                                    color: Colors.transparent,
-                                    child: InkWell(
-                                      onTap: () => _filterByMold(p.codigoEquivalencia!),
-                                      borderRadius: BorderRadius.circular(4),
-                                      hoverColor: const Color(0xFF1F4E79).withValues(alpha: 0.15),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFE3F2FD),
-                                          borderRadius: BorderRadius.circular(4),
-                                          border: Border.all(color: const Color(0xFF1976D2)),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(Icons.link, size: 12, color: Color(0xFF0D47A1)),
-                                            const SizedBox(width: 3),
-                                            Flexible(
-                                              child: Text(
-                                                'Molde: ${p.codigoEquivalencia!}',
-                                                style: const TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: Color(0xFF0D47A1),
-                                                ),
-                                                overflow: TextOverflow.ellipsis,
+                      ),
+                      // Celda de Molde: Aislada para interacción directa sin interferencia de gestos
+                      SizedBox(
+                        width: 125,
+                        child: p.codigoEquivalencia != null && p.codigoEquivalencia!.isNotEmpty
+                            ? Tooltip(
+                                message: 'Ver variantes y alternativas de Molde: ${p.codigoEquivalencia}',
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.click,
+                                  child: GestureDetector(
+                                    key: Key('mold_${p.codigoEquivalencia}'),
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: () => _filterByMold(p.codigoEquivalencia!),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFE3F2FD),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(color: const Color(0xFF1976D2)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.link, size: 12, color: Color(0xFF0D47A1)),
+                                          const SizedBox(width: 4),
+                                          Flexible(
+                                            child: Text(
+                                              'Molde: ${p.codigoEquivalencia!}',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0D47A1),
                                               ),
+                                              overflow: TextOverflow.ellipsis,
                                             ),
-                                          ],
-                                        ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
-                                )
-                              : const Text('-', style: TextStyle(color: Colors.grey)),
-                        ),
-                        SizedBox(
-                          width: 90,
-                          child: p.ubicacion != null && p.ubicacion!.isNotEmpty
-                              ? Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.amber.shade50,
-                                    borderRadius: BorderRadius.circular(3),
-                                    border: Border.all(color: Colors.amber.shade400),
-                                  ),
-                                  child: Text(
-                                    '📍 ${p.ubicacion}',
-                                    style: TextStyle(fontSize: 11, color: Colors.brown.shade900, fontWeight: FontWeight.bold),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                )
-                              : const Text('-', style: TextStyle(color: Colors.grey)),
-                        ),
-                        SizedBox(
-                          width: 65,
-                          child: Container(
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: stockColor.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(4),
+                                ),
+                              )
+                            : const Text('-', style: TextStyle(color: Colors.grey)),
+                      ),
+                      // Sección derecha clickeable (Ubicación, Stock, Precios por nivel)
+                      InkWell(
+                        onTap: () {
+                          setState(() => _selectedIndex = index);
+                        },
+                        onDoubleTap: () {
+                          setState(() => _selectedIndex = index);
+                          _selectCurrent();
+                        },
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 90,
+                              child: p.ubicacion != null && p.ubicacion!.isNotEmpty
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.amber.shade50,
+                                        borderRadius: BorderRadius.circular(3),
+                                        border: Border.all(color: Colors.amber.shade400),
+                                      ),
+                                      child: Text(
+                                        '📍 ${p.ubicacion}',
+                                        style: TextStyle(fontSize: 11, color: Colors.brown.shade900, fontWeight: FontWeight.bold),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    )
+                                  : const Text('-', style: TextStyle(color: Colors.grey)),
                             ),
-                            child: Text(
-                              stockText,
-                              style: TextStyle(color: stockColor, fontWeight: FontWeight.bold, fontSize: 11),
+                            SizedBox(
+                              width: 65,
+                              child: Container(
+                                alignment: Alignment.center,
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: stockColor.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  stockText,
+                                  style: TextStyle(color: stockColor, fontWeight: FontWeight.bold, fontSize: 11),
+                                ),
+                              ),
                             ),
-                          ),
+                            SizedBox(
+                              width: 75,
+                              child: Text(
+                                '\$${p.precioVenta.toStringAsFixed(2)}',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF2E7D32)),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 80,
+                              child: Text(
+                                p.precioCerrajero != null ? '\$${p.precioCerrajero!.toStringAsFixed(2)}' : '-',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF0D47A1)),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 75,
+                              child: Text(
+                                p.precioTaller != null ? '\$${p.precioTaller!.toStringAsFixed(2)}' : '-',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(fontSize: 12, color: Color(0xFF4A148C)),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 80,
+                              child: Text(
+                                p.precioMayoreo != null ? '\$${p.precioMayoreo!.toStringAsFixed(2)}' : '-',
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(fontSize: 12, color: Color(0xFFE65100)),
+                              ),
+                            ),
+                          ],
                         ),
-                        SizedBox(
-                          width: 75,
-                          child: Text(
-                            '\$${p.precioVenta.toStringAsFixed(2)}',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF2E7D32)),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 80,
-                          child: Text(
-                            p.precioCerrajero != null ? '\$${p.precioCerrajero!.toStringAsFixed(2)}' : '-',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF0D47A1)),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 75,
-                          child: Text(
-                            p.precioTaller != null ? '\$${p.precioTaller!.toStringAsFixed(2)}' : '-',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(fontSize: 12, color: Color(0xFF4A148C)),
-                          ),
-                        ),
-                        SizedBox(
-                          width: 80,
-                          child: Text(
-                            p.precioMayoreo != null ? '\$${p.precioMayoreo!.toStringAsFixed(2)}' : '-',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(fontSize: 12, color: Color(0xFFE65100)),
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 );
               },
@@ -476,57 +510,109 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
           ),
         ],
       ),
+    ),
+  ),
+);
+      },
     );
   }
 
   Widget _buildFooter() {
-    return Row(
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
       children: [
         Wrap(
-          spacing: 8,
+          spacing: 6,
+          runSpacing: 4,
           children: [
             _buildShortcutBadge('↑ / ↓', 'Navegar'),
-            _buildShortcutBadge('Enter', 'Agregar a Ticket'),
-            _buildShortcutBadge('F2', 'Editar / Alta Rápida'),
-            _buildShortcutBadge('Esc', 'Cerrar'),
+            _buildShortcutBadge('Enter', 'Agregar', onTap: _results.isNotEmpty ? _selectCurrent : null),
+            _buildShortcutBadge(
+              'F2',
+              'Editar / Alta',
+              widgetKey: const Key('shortcut_badge_f2_edit'),
+              onTap: _results.isNotEmpty ? _openQuickEdit : null,
+            ),
+            _buildShortcutBadge('Esc', 'Cerrar', onTap: () => Navigator.of(context).pop()),
           ],
         ),
-        const Spacer(),
-        OutlinedButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cerrar [ESC]'),
-        ),
-        const SizedBox(width: 12),
-        ElevatedButton.icon(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF1F4E79),
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-          ),
-          onPressed: _results.isNotEmpty ? _selectCurrent : null,
-          icon: const Icon(Icons.add_shopping_cart, size: 18),
-          label: const Text('Agregar a Ticket [ENTER]', style: TextStyle(fontWeight: FontWeight.bold)),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.end,
+          children: [
+            OutlinedButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cerrar [ESC]'),
+            ),
+            OutlinedButton.icon(
+              key: const Key('btn_supersearch_edit_f2'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF1F4E79),
+                side: const BorderSide(color: Color(0xFF1F4E79)),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+              onPressed: _results.isNotEmpty ? _openQuickEdit : null,
+              icon: const Icon(Icons.edit_note, size: 16),
+              label: const Text('Editar Producto [F2]', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1F4E79),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              ),
+              onPressed: _results.isNotEmpty ? _selectCurrent : null,
+              icon: const Icon(Icons.add_shopping_cart, size: 16),
+              label: const Text('Agregar a Ticket [ENTER]', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+            ),
+          ],
         ),
       ],
     );
   }
 
-  Widget _buildShortcutBadge(String key, String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+  Widget _buildShortcutBadge(String key, String label, {VoidCallback? onTap, Key? widgetKey}) {
+    final badge = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: BoxDecoration(
-        color: Colors.grey.shade200,
+        color: onTap != null ? const Color(0xFFE3F2FD) : Colors.grey.shade200,
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: Colors.grey.shade400),
+        border: Border.all(color: onTap != null ? const Color(0xFF90CAF9) : Colors.grey.shade400),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(key, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF1F4E79))),
-          const SizedBox(width: 4),
-          Text(label, style: const TextStyle(fontSize: 10, color: Colors.black87)),
-        ],
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: key,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                color: onTap != null ? const Color(0xFF1565C0) : const Color(0xFF1F4E79),
+              ),
+            ),
+            const TextSpan(text: ' '),
+            TextSpan(
+              text: label,
+              style: const TextStyle(fontSize: 10, color: Colors.black87),
+            ),
+          ],
+        ),
       ),
     );
+
+    if (onTap != null) {
+      return InkWell(
+        key: widgetKey,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(4),
+        mouseCursor: SystemMouseCursors.click,
+        child: badge,
+      );
+    }
+    return badge;
   }
 }
