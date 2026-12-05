@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../../data/local/business_config.dart';
 import '../../data/local/models.dart';
 import '../../data/repositories/client_repository.dart';
@@ -85,33 +86,57 @@ class _ClientsScreenState extends State<ClientsScreen> {
                       decoration: const InputDecoration(labelText: 'Nombre / Razón Social *', border: OutlineInputBorder()),
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: phoneCtrl,
-                            keyboardType: TextInputType.phone,
-                            decoration: const InputDecoration(labelText: 'Teléfono / WhatsApp', border: OutlineInputBorder()),
+                    if (ResponsiveLayout.isCompactWidth(ctx)) ...[
+                      TextField(
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(labelText: 'Teléfono / WhatsApp', border: OutlineInputBorder()),
+                      ),
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue: tarifaSeleccionada,
+                        decoration: const InputDecoration(labelText: 'Tarifa Asignada', border: OutlineInputBorder()),
+                        items: const [
+                          DropdownMenuItem(value: 'Público', child: Text('Precio Público', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                          DropdownMenuItem(value: 'Cerrajero', child: Text('Colega Cerrajero', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                          DropdownMenuItem(value: 'Taller', child: Text('Taller Automotriz', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                          DropdownMenuItem(value: 'Mayoreo', child: Text('Mayoreo', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) setModalState(() => tarifaSeleccionada = val);
+                        },
+                      ),
+                    ] else ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: phoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              decoration: const InputDecoration(labelText: 'Teléfono / WhatsApp', border: OutlineInputBorder()),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: tarifaSeleccionada,
-                            decoration: const InputDecoration(labelText: 'Tarifa Asignada', border: OutlineInputBorder()),
-                            items: const [
-                              DropdownMenuItem(value: 'Público', child: Text('Precio Público')),
-                              DropdownMenuItem(value: 'Cerrajero', child: Text('Colega Cerrajero')),
-                              DropdownMenuItem(value: 'Taller', child: Text('Taller Automotriz')),
-                              DropdownMenuItem(value: 'Mayoreo', child: Text('Mayoreo')),
-                            ],
-                            onChanged: (val) {
-                              if (val != null) setModalState(() => tarifaSeleccionada = val);
-                            },
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              isExpanded: true,
+                              initialValue: tarifaSeleccionada,
+                              decoration: const InputDecoration(labelText: 'Tarifa Asignada', border: OutlineInputBorder()),
+                              items: const [
+                                DropdownMenuItem(value: 'Público', child: Text('Precio Público', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                                DropdownMenuItem(value: 'Cerrajero', child: Text('Colega Cerrajero', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                                DropdownMenuItem(value: 'Taller', child: Text('Taller Automotriz', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                                DropdownMenuItem(value: 'Mayoreo', child: Text('Mayoreo', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                              ],
+                              onChanged: (val) {
+                                if (val != null) setModalState(() => tarifaSeleccionada = val);
+                              },
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Row(
                       children: [
@@ -1167,16 +1192,17 @@ class _ClientAccountStatementDialogState extends State<_ClientAccountStatementDi
                         ),
                 ),
               ),
-              const SizedBox(height: 12),
-
-              // Pie con botón de cerrar
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cerrar Estado de Cuenta'),
+              if (!ResponsiveLayout.isCompactScreen(context)) ...[
+                const SizedBox(height: 12),
+                // Pie con botón de cerrar (en móvil ya existe X en el encabezado)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cerrar Estado de Cuenta'),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

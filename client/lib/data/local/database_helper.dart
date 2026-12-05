@@ -63,6 +63,11 @@ class DatabaseHelper {
       if (!ventasCols.contains('notas_ticket')) {
         await db.execute("ALTER TABLE ventas ADD COLUMN notas_ticket TEXT;");
       }
+      final tableInfoCortes = await db.rawQuery('PRAGMA table_info(cortes_caja);');
+      final cortesCols = tableInfoCortes.map((col) => col['name'] as String).toSet();
+      if (!cortesCols.contains('cierre_automatico')) {
+        await db.execute("ALTER TABLE cortes_caja ADD COLUMN cierre_automatico INTEGER NOT NULL DEFAULT 0;");
+      }
     } catch (_) {}
     // Auto-bootstrap silencioso de catálogo migrado y clientes
     await _autoBootstrapData(db);
@@ -84,7 +89,8 @@ class DatabaseHelper {
           discrepancia REAL DEFAULT 0.0,
           fecha_apertura TEXT NOT NULL,
           fecha_cierre TEXT,
-          estado TEXT NOT NULL DEFAULT 'abierto' CHECK (estado IN ('abierto', 'cerrado'))
+          estado TEXT NOT NULL DEFAULT 'abierto' CHECK (estado IN ('abierto', 'cerrado')),
+          cierre_automatico INTEGER NOT NULL DEFAULT 0
       );''',
       '''CREATE TABLE IF NOT EXISTS departamentos (
           id TEXT PRIMARY KEY NOT NULL,
@@ -433,6 +439,9 @@ class DatabaseHelper {
               );
             }
 
+            final existingProductRows = await db.query('productos', columns: ['id']);
+            final Set<String> existingProductIds = existingProductRows.map((r) => r['id'] as String).toSet();
+
             final batch = db.batch();
             for (int i = 1; i < rows.length; i++) {
               final r = rows[i];
@@ -447,39 +456,45 @@ class DatabaseHelper {
               final nombre = colNombre != -1 && r.length > colNombre ? r[colNombre]?.toString().trim() : desc;
               final rawDeptosApl = colDeptosApl != -1 && r.length > colDeptosApl ? r[colDeptosApl]?.toString().trim() : '';
 
-              batch.insert(
-                'productos',
-                {
-                  'id': id,
-                  'codigo_barras': cod,
-                  'sku': sku,
-                  'nombre': (nombre != null && nombre.isNotEmpty) ? nombre : desc,
-                  'descripcion': (desc != null && desc.isNotEmpty) ? desc : nombre,
-                  'marca': colMarca != -1 && r.length > colMarca ? r[colMarca]?.toString() : 'Genérica',
-                  'codigo_equivalencia': colMolde != -1 && r.length > colMolde && r[colMolde].toString().trim().isNotEmpty ? r[colMolde].toString().trim() : null,
-                  'ubicacion': colUbi != -1 && r.length > colUbi && r[colUbi].toString().trim().isNotEmpty ? r[colUbi].toString().trim() : null,
-                  'departamento': colDepto != -1 && r.length > colDepto && r[colDepto].toString().trim().isNotEmpty ? r[colDepto].toString().trim() : 'Residencial',
-                  'departamentos_aplicables': (rawDeptosApl != null && rawDeptosApl.isNotEmpty) ? rawDeptosApl : 'Todos',
-                  'precio_compra': colPC != -1 && r.length > colPC ? (num.tryParse(r[colPC].toString())?.toDouble() ?? 0.0) : 0.0,
-                  'precio_venta': colPV != -1 && r.length > colPV ? (num.tryParse(r[colPV].toString())?.toDouble() ?? 0.0) : 0.0,
-                  'precio_cerrajero': colPCerrajero != -1 && r.length > colPCerrajero ? num.tryParse(r[colPCerrajero].toString())?.toDouble() : null,
-                  'precio_taller': colPTaller != -1 && r.length > colPTaller ? num.tryParse(r[colPTaller].toString())?.toDouble() : null,
-                  'precio_mayoreo': colPMayoreo != -1 && r.length > colPMayoreo ? num.tryParse(r[colPMayoreo].toString())?.toDouble() : null,
-                  'cantidad_mayoreo': colCantMayoreo != -1 && r.length > colCantMayoreo ? num.tryParse(r[colCantMayoreo].toString())?.toDouble() : null,
-                  'stock_actual': colStock != -1 && r.length > colStock ? (num.tryParse(r[colStock].toString())?.toDouble() ?? 0.0) : 0.0,
-                  'stock_minimo': colStockMin != -1 && r.length > colStockMin ? (num.tryParse(r[colStockMin].toString())?.toDouble() ?? 5.0) : 5.0,
-                  'es_a_granel': colGranel != -1 && r.length > colGranel ? (int.tryParse(r[colGranel].toString()) ?? 0) : 0,
-                  'es_servicio': colServicio != -1 && r.length > colServicio ? (int.tryParse(r[colServicio].toString()) ?? 0) : 0,
-                  'insumo_vinculado_id': null,
-                  'cantidad_insumo': 1.0,
-                  'ventas_ultimos_30dias': colV30d != -1 && r.length > colV30d ? (num.tryParse(r[colV30d].toString())?.toDouble() ?? 0.0) : 0.0,
-                  'total_unidades_vendidas': colTotVendidas != -1 && r.length > colTotVendidas ? (num.tryParse(r[colTotVendidas].toString())?.toDouble() ?? 0.0) : 0.0,
-                  'ultima_venta_at': colUltVenta != -1 && r.length > colUltVenta && r[colUltVenta].toString().trim().isNotEmpty ? r[colUltVenta].toString().trim() : null,
-                  'created_at': isoNow,
-                  'updated_at': isoNow,
-                },
-                conflictAlgorithm: ConflictAlgorithm.replace,
-              );
+              final productMap = <String, dynamic>{
+                'id': id,
+                'codigo_barras': cod,
+                'sku': sku,
+                'nombre': (nombre != null && nombre.isNotEmpty) ? nombre : desc,
+                'descripcion': (desc != null && desc.isNotEmpty) ? desc : nombre,
+                'marca': colMarca != -1 && r.length > colMarca ? r[colMarca]?.toString() : 'Genérica',
+                'codigo_equivalencia': colMolde != -1 && r.length > colMolde && r[colMolde].toString().trim().isNotEmpty ? r[colMolde].toString().trim() : null,
+                'ubicacion': colUbi != -1 && r.length > colUbi && r[colUbi].toString().trim().isNotEmpty ? r[colUbi].toString().trim() : null,
+                'departamento': colDepto != -1 && r.length > colDepto && r[colDepto].toString().trim().isNotEmpty ? r[colDepto].toString().trim() : 'Residencial',
+                'departamentos_aplicables': (rawDeptosApl != null && rawDeptosApl.isNotEmpty) ? rawDeptosApl : 'Todos',
+                'precio_compra': colPC != -1 && r.length > colPC ? (num.tryParse(r[colPC].toString())?.toDouble() ?? 0.0) : 0.0,
+                'precio_venta': colPV != -1 && r.length > colPV ? (num.tryParse(r[colPV].toString())?.toDouble() ?? 0.0) : 0.0,
+                'precio_cerrajero': colPCerrajero != -1 && r.length > colPCerrajero ? num.tryParse(r[colPCerrajero].toString())?.toDouble() : null,
+                'precio_taller': colPTaller != -1 && r.length > colPTaller ? num.tryParse(r[colPTaller].toString())?.toDouble() : null,
+                'precio_mayoreo': colPMayoreo != -1 && r.length > colPMayoreo ? num.tryParse(r[colPMayoreo].toString())?.toDouble() : null,
+                'cantidad_mayoreo': colCantMayoreo != -1 && r.length > colCantMayoreo ? num.tryParse(r[colCantMayoreo].toString())?.toDouble() : null,
+                'stock_actual': colStock != -1 && r.length > colStock ? (num.tryParse(r[colStock].toString())?.toDouble() ?? 0.0) : 0.0,
+                'stock_minimo': colStockMin != -1 && r.length > colStockMin ? (num.tryParse(r[colStockMin].toString())?.toDouble() ?? 5.0) : 5.0,
+                'es_a_granel': colGranel != -1 && r.length > colGranel ? (int.tryParse(r[colGranel].toString()) ?? 0) : 0,
+                'es_servicio': colServicio != -1 && r.length > colServicio ? (int.tryParse(r[colServicio].toString()) ?? 0) : 0,
+                'insumo_vinculado_id': null,
+                'cantidad_insumo': 1.0,
+                'ventas_ultimos_30dias': colV30d != -1 && r.length > colV30d ? (num.tryParse(r[colV30d].toString())?.toDouble() ?? 0.0) : 0.0,
+                'total_unidades_vendidas': colTotVendidas != -1 && r.length > colTotVendidas ? (num.tryParse(r[colTotVendidas].toString())?.toDouble() ?? 0.0) : 0.0,
+                'ultima_venta_at': colUltVenta != -1 && r.length > colUltVenta && r[colUltVenta].toString().trim().isNotEmpty ? r[colUltVenta].toString().trim() : null,
+                'updated_at': isoNow,
+              };
+
+              if (existingProductIds.contains(id)) {
+                batch.update('productos', productMap, where: 'id = ?', whereArgs: [id]);
+              } else {
+                batch.insert(
+                  'productos',
+                  {...productMap, 'created_at': isoNow},
+                  conflictAlgorithm: ConflictAlgorithm.ignore,
+                );
+                existingProductIds.add(id);
+              }
             }
             await batch.commit(noResult: true);
 
@@ -500,11 +515,7 @@ class DatabaseHelper {
             }
             await cleanBatch.commit(noResult: true);
 
-            await db.insert(
-              'app_metadata',
-              {'key': 'catalog_v5_cleaned', 'value': 'true', 'updated_at': isoNow},
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            await setMetadata('catalog_v5_cleaned', 'true');
           }
         }
       }
@@ -552,7 +563,7 @@ class DatabaseHelper {
                   'tarifa_preferencial': 'Público',
                   'created_at': isoNow,
                 },
-                conflictAlgorithm: ConflictAlgorithm.replace,
+                conflictAlgorithm: ConflictAlgorithm.ignore,
               );
             }
             await batch.commit(noResult: true);
@@ -595,7 +606,7 @@ class DatabaseHelper {
                   'fecha_venta': ventaMap['fecha_venta'] ?? isoNow,
                   'estatus': ventaMap['estatus'] ?? 'completado',
                 },
-                conflictAlgorithm: ConflictAlgorithm.replace,
+                conflictAlgorithm: ConflictAlgorithm.ignore,
               );
 
               final items = ventaMap['items'] as List<dynamic>? ?? [];
@@ -644,7 +655,7 @@ class DatabaseHelper {
                     'insumo_utilizado_id': null,
                     'cantidad_insumo_consumida': 0.0,
                   },
-                  conflictAlgorithm: ConflictAlgorithm.replace,
+                  conflictAlgorithm: ConflictAlgorithm.ignore,
                 );
               }
             }
@@ -695,7 +706,7 @@ class DatabaseHelper {
                   'monto': (abonoMap['monto'] as num?)?.toDouble() ?? 0.0,
                   'fecha': abonoMap['fecha'] ?? isoNow,
                 },
-                conflictAlgorithm: ConflictAlgorithm.replace,
+                conflictAlgorithm: ConflictAlgorithm.ignore,
               );
             }
             await batch.commit(noResult: true);
@@ -786,15 +797,23 @@ class DatabaseHelper {
   Future<void> setMetadata(String key, String value) async {
     final db = await database;
     final isoNow = DateTime.now().toUtc().toIso8601String();
-    await db.insert(
+    final updated = await db.update(
       'app_metadata',
-      {
-        'key': key,
-        'value': value,
-        'updated_at': isoNow,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      {'value': value, 'updated_at': isoNow},
+      where: 'key = ?',
+      whereArgs: [key],
     );
+    if (updated == 0) {
+      await db.insert(
+        'app_metadata',
+        {
+          'key': key,
+          'value': value,
+          'updated_at': isoNow,
+        },
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+    }
   }
 
   // Configuración del Negocio y Sistema
@@ -816,15 +835,23 @@ class DatabaseHelper {
   Future<void> setConfig(String key, String value) async {
     final db = await database;
     final isoNow = DateTime.now().toUtc().toIso8601String();
-    await db.insert(
+    final updated = await db.update(
       'configuracion_negocio',
-      {
-        'key': key,
-        'value': value,
-        'updated_at': isoNow,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      {'value': value, 'updated_at': isoNow},
+      where: 'key = ?',
+      whereArgs: [key],
     );
+    if (updated == 0) {
+      await db.insert(
+        'configuracion_negocio',
+        {
+          'key': key,
+          'value': value,
+          'updated_at': isoNow,
+        },
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+    }
   }
 
   Future<Map<String, String>> getAllConfig() async {

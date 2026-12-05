@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:math';
 import 'package:sqflite/sqflite.dart';
+import '../../core/config/shift_auto_close_config.dart';
 import '../local/database_helper.dart';
+import 'sales_repository.dart';
 
 /// Modelo de datos para representar el estado de un turno en SQLite
 class ShiftRecord {
@@ -18,6 +20,7 @@ class ShiftRecord {
   final DateTime fechaApertura;
   final DateTime? fechaCierre;
   final String estado; // 'abierto' o 'cerrado'
+  final bool cierreAutomatico;
 
   const ShiftRecord({
     required this.id,
@@ -33,9 +36,12 @@ class ShiftRecord {
     required this.fechaApertura,
     this.fechaCierre,
     required this.estado,
+    this.cierreAutomatico = false,
   });
 
   factory ShiftRecord.fromMap(Map<String, dynamic> map) {
+    final rawAuto = map['cierre_automatico'];
+    final isAuto = rawAuto == 1 || rawAuto == true;
     return ShiftRecord(
       id: map['id'] as String,
       folioCorte: map['folio_corte'] as int?,
@@ -50,8 +56,22 @@ class ShiftRecord {
       fechaApertura: DateTime.parse(map['fecha_apertura'] as String),
       fechaCierre: map['fecha_cierre'] != null ? DateTime.parse(map['fecha_cierre'] as String) : null,
       estado: map['estado'] as String,
+      cierreAutomatico: isAuto,
     );
   }
+}
+
+/// Resultado de un cierre automático de turno por cambio de día operativo.
+class AutoCloseShiftResult {
+  final ShiftRecord closedShift;
+  final ShiftSummary summary;
+  final DateTime closedAt;
+
+  const AutoCloseShiftResult({
+    required this.closedShift,
+    required this.summary,
+    required this.closedAt,
+  });
 }
 
 /// Consolidado analítico de cobros dentro de la ventana de tiempo del turno
@@ -442,18 +462,120 @@ class ShiftRepository {
     );
   }
 
+  Future<void> _ensureAutoCloseColumn(Database db) async {
+    try {
+      final cols = await db.rawQuery('PRAGMA table_info(cortes_caja);');
+      final names = cols.map((c) => c['name'] as String).toSet();
+      if (!names.contains('cierre_automatico')) {
+        await db.execute("ALTER TABLE cortes_caja ADD COLUMN cierre_automatico INTEGER NOT NULL DEFAULT 0;");
+      }
+    } catch (_) {}
+  }
+
+  /// Lista los cortes de caja cerrados más recientes (para historial / detalle de cortes).
+  Future<List<ShiftRecord>> getRecentClosedShifts({int limit = 20}) async {
+    final db = await _dbHelper.database;
+    await _ensureAutoCloseColumn(db);
+    final rows = await db.query(
+      'cortes_caja',
+      where: "estado = 'cerrado'",
+      orderBy: 'fecha_cierre DESC, fecha_apertura DESC',
+      limit: limit,
+    );
+    return rows.map(ShiftRecord.fromMap).toList();
+  }
+
+  /// Motor Offline-First de Cierre Automático por cambio de día operativo.
+  /// Si existe un turno con estado='abierto' cuya fecha_apertura (en hora local)
+  /// pertenece a un día operativo anterior al actual (según la hora de corte configurada),
+  /// ejecuta el cierre atómico Corte Z en teórico (discrepancia 0.0) y encola
+  /// CORTE_CAJA_REGISTRADO con "cierre_automatico": true en sync_queue.
+  Future<AutoCloseShiftResult?> checkAndRunAutoCloseIfNeeded({
+    DateTime? nowOverride,
+    bool? enabledOverride,
+    int? cutoffHourOverride,
+  }) async {
+    final settings = await ShiftAutoCloseConfigService.load();
+    final isEnabled = enabledOverride ?? settings.enabled;
+    final cutoffHour = (cutoffHourOverride ?? settings.cutoffHour).clamp(0, 23);
+
+    if (!isEnabled) return null;
+
+    final activeShift = await getActiveShift();
+    if (activeShift == null) return null;
+
+    final nowLocal = (nowOverride ?? DateTime.now()).toLocal();
+    final openLocal = activeShift.fechaApertura.toLocal();
+
+    final openOperationalDay = ShiftAutoCloseConfigService.operationalDayFor(openLocal, cutoffHour);
+    final currentOperationalDay = ShiftAutoCloseConfigService.operationalDayFor(nowLocal, cutoffHour);
+
+    if (!openOperationalDay.isBefore(currentOperationalDay)) {
+      return null;
+    }
+
+    final summary = await getShiftSummary(activeShift.id);
+    await _closeShiftCorteZInternal(
+      shiftId: activeShift.id,
+      efectivoContado: summary.totalEfectivoEsperado,
+      cierreAutomatico: true,
+      closedAtOverride: nowLocal.toUtc(),
+    );
+
+    final closedShift = ShiftRecord(
+      id: activeShift.id,
+      folioCorte: activeShift.folioCorte,
+      usuarioId: activeShift.usuarioId,
+      montoInicial: activeShift.montoInicial,
+      montoVentasEfectivo: summary.ventasEfectivo,
+      montoVentasTarjeta: summary.ventasTarjeta,
+      montoVentasOtros: summary.ventasTransferencia,
+      montoRetiros: activeShift.montoRetiros,
+      tipoCorte: 'Z',
+      discrepancia: 0.0,
+      fechaApertura: activeShift.fechaApertura,
+      fechaCierre: nowLocal.toUtc(),
+      estado: 'cerrado',
+      cierreAutomatico: true,
+    );
+
+    return AutoCloseShiftResult(
+      closedShift: closedShift,
+      summary: summary,
+      closedAt: nowLocal,
+    );
+  }
+
   /// Cierre atómico del turno (Corte Z) y generación del evento Outbox
   Future<void> closeShiftCorteZ({
     required String shiftId,
     required double efectivoContado,
+  }) {
+    return _closeShiftCorteZInternal(
+      shiftId: shiftId,
+      efectivoContado: efectivoContado,
+      cierreAutomatico: false,
+    );
+  }
+
+  Future<void> _closeShiftCorteZInternal({
+    required String shiftId,
+    required double efectivoContado,
+    bool cierreAutomatico = false,
+    DateTime? closedAtOverride,
   }) async {
     final db = await _dbHelper.database;
+    await _ensureAutoCloseColumn(db);
     final summary = await getShiftSummary(shiftId);
-    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final nowIso = (closedAtOverride ?? DateTime.now().toUtc()).toUtc().toIso8601String();
 
-    // discrepancia = Efectivo Real Contado - Efectivo Esperado Teórico
-    // Positivo = Sobrante (+), Negativo = Faltante (-)
-    final discrepancia = _roundTo2(efectivoContado - summary.totalEfectivoEsperado);
+    // En cierre automático se declara el teórico exacto para evitar falsos faltantes (discrepancia = 0.0)
+    final double efectivoDeclarado = cierreAutomatico
+        ? _roundTo2(summary.totalEfectivoEsperado)
+        : _roundTo2(efectivoContado);
+    final double discrepancia = cierreAutomatico
+        ? 0.0
+        : _roundTo2(efectivoContado - summary.totalEfectivoEsperado);
 
     await db.transaction((txn) async {
       // 1. Congelar estado del turno a 'cerrado'
@@ -467,6 +589,7 @@ class ShiftRepository {
           'discrepancia': discrepancia,
           'fecha_cierre': nowIso,
           'estado': 'cerrado',
+          'cierre_automatico': cierreAutomatico ? 1 : 0,
         },
         where: "id = ? AND estado = 'abierto'",
         whereArgs: [shiftId],
@@ -480,6 +603,7 @@ class ShiftRepository {
       final outboxPayload = jsonEncode({
         'corte_caja_id': shiftId,
         'tipo_corte': 'Z',
+        'cierre_automatico': cierreAutomatico,
         'totales': {
           'monto_inicial': summary.montoInicial,
           'ventas_efectivo': summary.ventasEfectivo,
@@ -488,7 +612,7 @@ class ShiftRepository {
           'total_ventas': summary.totalVentas,
           'total_tickets': summary.totalTickets,
           'efectivo_esperado': summary.totalEfectivoEsperado,
-          'efectivo_declarado': _roundTo2(efectivoContado),
+          'efectivo_declarado': efectivoDeclarado,
           'discrepancia': discrepancia,
         },
         'fecha_cierre': nowIso,
@@ -510,6 +634,7 @@ class ShiftRepository {
         conflictAlgorithm: ConflictAlgorithm.abort,
       );
     });
+    SalesRepository.notifyHistoryChanged();
   }
 
   /// Registra una entrada o salida de efectivo, actualiza el corte y genera el evento Outbox
@@ -612,6 +737,7 @@ class ShiftRepository {
         'created_at': isoNow,
       });
     });
+    SalesRepository.notifyHistoryChanged();
   }
 
   double _roundTo2(double val) {

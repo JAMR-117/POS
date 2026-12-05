@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/department_theme.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../../data/local/models.dart';
 import '../../data/local/database_helper.dart';
 import '../../data/repositories/product_repository.dart';
@@ -61,7 +62,12 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
     _searchController.text = widget.initialQuery;
     _performSearch(widget.initialQuery);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _searchFocusNode.requestFocus();
+      if (!mounted) return;
+      // En teléfono horizontal (< 500px alto) no levantar teclado automáticamente
+      // para mostrar resultados de inmediato hasta que el usuario toque el buscador.
+      if (!ResponsiveLayout.isCompactHeight(context)) {
+        _searchFocusNode.requestFocus();
+      }
     });
   }
 
@@ -128,10 +134,13 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
     }
   }
 
-  Future<void> _openQuickEdit() async {
-    if (_results.isEmpty) return;
+  Future<void> _openQuickEdit([Product? targetProduct]) async {
+    final Product? selected = targetProduct ??
+        (_results.isNotEmpty && _selectedIndex >= 0 && _selectedIndex < _results.length
+            ? _results[_selectedIndex]
+            : null);
+    if (selected == null) return;
     final repo = widget.productRepository ?? ProductRepository(dbHelper: DatabaseHelper.instance);
-    final selected = _results[_selectedIndex];
     final updated = await QuickProductFormDialog.show(
       context,
       selected.codigoBarras ?? selected.sku ?? selected.id,
@@ -144,10 +153,9 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
 
   @override
   Widget build(BuildContext context) {
+    final bool isCompact = ResponsiveLayout.isCompactScreen(context);
     final mediaQuery = MediaQuery.of(context);
     final availableHeight = mediaQuery.size.height - mediaQuery.viewInsets.bottom;
-    final dialogWidth = math.min(mediaQuery.size.width * 0.95, 1100.0);
-    final dialogHeight = availableHeight * 0.88;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -155,29 +163,279 @@ class _AdvancedProductSearchDialogState extends State<AdvancedProductSearchDialo
         const SingleActivator(LogicalKeyboardKey.enter): _selectCurrent,
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _moveSelection(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _moveSelection(-1),
-        const SingleActivator(LogicalKeyboardKey.f2): _openQuickEdit,
+        const SingleActivator(LogicalKeyboardKey.f2): () => _openQuickEdit(),
       },
-      child: Dialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.0)),
-        insetPadding: const EdgeInsets.all(20.0),
-        child: Container(
-          width: dialogWidth,
-          height: dialogHeight,
-          padding: const EdgeInsets.all(18.0),
+      child: isCompact
+          ? _buildCompactFullscreenModal(context)
+          : _buildDesktopDialog(context, mediaQuery, availableHeight),
+    );
+  }
+
+  Widget _buildDesktopDialog(BuildContext context, MediaQueryData mediaQuery, double availableHeight) {
+    final dialogWidth = math.min(mediaQuery.size.width * 0.95, 1100.0);
+    final dialogHeight = availableHeight * 0.88;
+
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.0)),
+      insetPadding: const EdgeInsets.all(20.0),
+      child: Container(
+        width: dialogWidth,
+        height: dialogHeight,
+        padding: const EdgeInsets.all(18.0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildHeader(),
+            const SizedBox(height: 12),
+            _buildSearchInput(),
+            const SizedBox(height: 12),
+            Expanded(child: _buildTableArea()),
+            const SizedBox(height: 12),
+            _buildFooter(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Modal a pantalla completa optimizado para celulares (vertical y horizontal)
+  /// y pantallas chicas: cabecera mínima, sin chips de atajos y lista de tarjetas Expanded.
+  Widget _buildCompactFullscreenModal(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Dialog(
+      insetPadding: EdgeInsets.zero,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      child: SafeArea(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: bottomInset),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildHeader(),
-              const SizedBox(height: 12),
-              _buildSearchInput(),
-              const SizedBox(height: 12),
-              Expanded(child: _buildTableArea()),
-              const SizedBox(height: 12),
-              _buildFooter(),
+              // Cabecera compacta: solo "Buscar" + contador + botón X
+              Container(
+                color: const Color(0xFF1F4E79),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  children: [
+                    const Icon(Icons.search, color: Colors.white, size: 20),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Buscar',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (!_isLoading)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${_results.length}',
+                          style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    const Spacer(),
+                    IconButton(
+                      icon: const Icon(Icons.close, color: Colors.white, size: 22),
+                      tooltip: 'Cerrar',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Campo de búsqueda compacto
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+                child: TextField(
+                  controller: _searchController,
+                  focusNode: _searchFocusNode,
+                  onChanged: (val) => _performSearch(val),
+                  onSubmitted: (_) => _selectCurrent(),
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(fontSize: 14),
+                  decoration: InputDecoration(
+                    hintText: 'SKU, nombre, marca o molde...',
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search, size: 20, color: Color(0xFF1F4E79)),
+                    suffixIcon: _searchController.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              _searchController.clear();
+                              _performSearch('');
+                            },
+                          )
+                        : null,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8.0)),
+                    filled: true,
+                    fillColor: const Color(0xFFF5F7FA),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  ),
+                ),
+              ),
+
+              // Lista Expanded de tarjetas (siempre visible incluso con teclado abierto)
+              Expanded(child: _buildCompactCardsList()),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildCompactCardsList() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_results.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.search_off, size: 36, color: Colors.grey),
+              const SizedBox(height: 8),
+              Text(
+                'Sin resultados para "${_searchController.text}"',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Colors.black54),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      controller: _scrollController,
+      padding: const EdgeInsets.fromLTRB(10, 2, 10, 12),
+      itemCount: _results.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 6),
+      itemBuilder: (context, index) {
+        final p = _results[index];
+        final bool isService = p.esServicio;
+        final Color stockColor = isService
+            ? Colors.purple.shade700
+            : (p.stockActual <= 0
+                ? Colors.red.shade700
+                : (p.stockActual <= p.stockMinimo ? Colors.orange.shade800 : Colors.green.shade700));
+        final String stockLabel = isService
+            ? 'Servicio'
+            : 'Stock: ${p.stockActual.toStringAsFixed(p.stockActual % 1 != 0 ? 2 : 0)}';
+
+        return Material(
+          color: Colors.white,
+          elevation: 0.5,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: BorderSide(color: Colors.grey.shade300),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => widget.onProductSelected(p),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          p.nombre.isNotEmpty ? p.nombre : p.descripcion,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                            color: Color(0xFF1A232C),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              p.sku ?? p.codigoBarras ?? '-',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1F4E79),
+                              ),
+                            ),
+                            if (p.codigoEquivalencia != null && p.codigoEquivalencia!.trim().isNotEmpty)
+                              InkWell(
+                                onTap: () => _filterByMold(p.codigoEquivalencia!.trim()),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFE3F2FD),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    'Molde: ${p.codigoEquivalencia!.trim()}',
+                                    style: const TextStyle(fontSize: 10, color: Color(0xFF0D47A1), fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ),
+                            Text(
+                              stockLabel,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: stockColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '\$${p.precioVenta.toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: Color(0xFF1F4E79),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF546E7A)),
+                    tooltip: 'Editar',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                    onPressed: () => _openQuickEdit(p),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle, size: 22, color: Color(0xFF1F4E79)),
+                    tooltip: 'Agregar',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                    onPressed: () => widget.onProductSelected(p),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../controllers/shift_controller.dart';
 
 class OpenShiftDialog extends StatefulWidget {
@@ -91,7 +92,7 @@ class _OpenShiftDialogState extends State<OpenShiftDialog> {
               ),
             TextField(
               controller: _amountController,
-              autofocus: true,
+              autofocus: !ResponsiveLayout.isCompactHeight(context),
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'^\d+\.?\d{0,2}'))],
               decoration: const InputDecoration(

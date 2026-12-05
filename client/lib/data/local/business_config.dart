@@ -109,6 +109,13 @@ class BusinessConfig {
   /// Instancia reactiva en memoria compartida por toda la aplicación
   static BusinessConfig current = const BusinessConfig();
   static final ValueNotifier<BusinessConfig> notifier = ValueNotifier<BusinessConfig>(current);
+  static bool _hasLoaded = false;
+
+  /// Garantiza que la configuración haya sido cargada al menos una vez desde SQLite
+  static Future<BusinessConfig> ensureLoaded({DatabaseHelper? dbHelper}) async {
+    if (_hasLoaded) return current;
+    return load(dbHelper: dbHelper);
+  }
 
   BusinessConfig copyWith({
     String? negocioNombre,
@@ -210,23 +217,23 @@ class BusinessConfig {
       final loaded = BusinessConfig(
         negocioNombre: config['negocio_nombre'] ?? prefs.getString('negocio_nombre') ?? 'CARprog',
         negocioLeyenda: config['negocio_leyenda'] ?? prefs.getString('negocio_leyenda') ?? 'Cerrajería y Electrónica',
-        negocioSlogan: config['negocio_slogan'] ?? 'Especialistas en Llaves con Chip, Controles y Aperturas',
-        negocioRfc: config['negocio_rfc'] ?? 'XAXX010101000',
-        negocioTelefono: config['negocio_telefono'] ?? '555-123-4567',
-        negocioDireccion: config['negocio_direccion'] ?? 'Av. Tecnológico #405, Col. Centro',
-        negocioEmail: config['negocio_email'] ?? 'contacto@carprog.com',
+        negocioSlogan: config['negocio_slogan'] ?? prefs.getString('negocio_slogan') ?? 'Especialistas en Llaves con Chip, Controles y Aperturas',
+        negocioRfc: config['negocio_rfc'] ?? prefs.getString('negocio_rfc') ?? 'XAXX010101000',
+        negocioTelefono: config['negocio_telefono'] ?? prefs.getString('negocio_telefono') ?? '555-123-4567',
+        negocioDireccion: config['negocio_direccion'] ?? prefs.getString('negocio_direccion') ?? 'Av. Tecnológico #405, Col. Centro',
+        negocioEmail: config['negocio_email'] ?? prefs.getString('negocio_email') ?? 'contacto@carprog.com',
         logoBase64: config['logo_base64'] ?? prefs.getString('logo_base64'),
         rutaGuardadoPdf: config['ruta_guardado_pdf'] ?? prefs.getString('ruta_guardado_pdf') ?? r'C:\POS\Cotizaciones',
         mayoreoAutoEnabled: config['mayoreo_auto_enabled'] != 'false',
         mayoreoUmbralGlobal: double.tryParse(config['mayoreo_umbral_global'] ?? '') ?? 5.0,
         creditoClientesHabilitado: config['credito_clientes_habilitado'] != 'false',
         redondeoHabilitado: config['redondeo_habilitado'] != 'false',
-        ticketHeader: config['ticket_header'] ?? '¡GRACIAS POR SU PREFERENCIA!',
-        ticketFooter: config['ticket_footer'] ?? 'La nota original se entregará con la mercancía.',
-        ticketGarantia: config['ticket_garantia'] ?? 'Garantía de duplicados: 30 días presentando este ticket.',
-        ticketAnchoPapel: config['ticket_ancho_papel'] ?? '80mm',
-        ticketFontFamily: config['ticket_font_family'] ?? 'Fuente A',
-        ticketFontSize: config['ticket_font_size'] ?? 'Normal',
+        ticketHeader: config['ticket_header'] ?? prefs.getString('ticket_header') ?? '¡GRACIAS POR SU PREFERENCIA!',
+        ticketFooter: config['ticket_footer'] ?? prefs.getString('ticket_footer') ?? 'La nota original se entregará con la mercancía.',
+        ticketGarantia: config['ticket_garantia'] ?? prefs.getString('ticket_garantia') ?? 'Garantía de duplicados: 30 días presentando este ticket.',
+        ticketAnchoPapel: config['ticket_ancho_papel'] ?? prefs.getString('ticket_ancho_papel') ?? '80mm',
+        ticketFontFamily: config['ticket_font_family'] ?? prefs.getString('ticket_font_family') ?? 'Fuente A',
+        ticketFontSize: config['ticket_font_size'] ?? prefs.getString('ticket_font_size') ?? 'Normal',
         ticketMostrarLogo: config['ticket_mostrar_logo'] != 'false',
         ticketMostrarNombre: config['ticket_mostrar_nombre'] != 'false',
         ticketMostrarContacto: config['ticket_mostrar_contacto'] != 'false',
@@ -253,6 +260,7 @@ class BusinessConfig {
       );
 
       current = loaded;
+      _hasLoaded = true;
       notifier.value = loaded;
       return loaded;
     } catch (e) {
@@ -314,14 +322,24 @@ class BusinessConfig {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('negocio_nombre', negocioNombre);
     await prefs.setString('negocio_leyenda', negocioLeyenda);
+    await prefs.setString('negocio_slogan', negocioSlogan);
+    await prefs.setString('negocio_rfc', negocioRfc);
+    await prefs.setString('negocio_telefono', negocioTelefono);
+    await prefs.setString('negocio_direccion', negocioDireccion);
+    await prefs.setString('negocio_email', negocioEmail);
     await prefs.setString('logo_base64', logoBase64 ?? '');
     await prefs.setString('ruta_guardado_pdf', rutaGuardadoPdf);
     await prefs.setBool('credito_clientes_habilitado', creditoClientesHabilitado);
     await prefs.setBool('redondeo_habilitado', redondeoHabilitado);
+    await prefs.setString('ticket_header', ticketHeader);
+    await prefs.setString('ticket_footer', ticketFooter);
+    await prefs.setString('ticket_garantia', ticketGarantia);
+    await prefs.setString('ticket_ancho_papel', ticketAnchoPapel);
     await prefs.setString('ticket_font_family', ticketFontFamily);
     await prefs.setString('ticket_font_size', ticketFontSize);
 
     current = this;
+    _hasLoaded = true;
     notifier.value = this;
   }
 }

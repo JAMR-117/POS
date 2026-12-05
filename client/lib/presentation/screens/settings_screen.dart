@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../../core/config/api_config_service.dart';
+import '../../core/config/shift_auto_close_config.dart';
 import '../../data/hardware/esc_pos_ticket_builder.dart';
 import '../../data/hardware/printer_service.dart';
 import '../../data/local/business_config.dart';
@@ -58,6 +59,8 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   final TextEditingController _mayoreoUmbralCtrl = TextEditingController(text: '5.0');
   bool _creditoClientesHabilitado = true;
   bool _redondeoHabilitado = true;
+  bool _autoCloseShiftEnabled = true;
+  int _autoCloseCutoffHour = 0;
 
   // 3. Diseño de Ticket y Cotización
   final TextEditingController _ticketHeaderCtrl = TextEditingController();
@@ -591,6 +594,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       _creditoClientesHabilitado = cfg.creditoClientesHabilitado;
       _redondeoHabilitado = cfg.redondeoHabilitado;
 
+      final autoCloseCfg = await ShiftAutoCloseConfigService.load();
+      _autoCloseShiftEnabled = autoCloseCfg.enabled;
+      _autoCloseCutoffHour = autoCloseCfg.cutoffHour;
+
       _ticketHeaderCtrl.text = cfg.ticketHeader;
       _ticketFooterCtrl.text = cfg.ticketFooter;
       _ticketGarantiaCtrl.text = cfg.ticketGarantia;
@@ -629,7 +636,6 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
         _selectedPrinterName = pCfg.printerName;
         _printerAddressCtrl.text = pCfg.address;
         _printerPortCtrl.text = pCfg.port.toString();
-        _paperWidth = pCfg.paperSize == PaperSize.mm58 ? '58mm' : '80mm';
       }
     } catch (e, st) {
       debugPrint('ERROR AL CARGAR CONFIGURACIÓN: $e\n$st');
@@ -705,6 +711,10 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     );
 
     await newConfig.save(dbHelper: _dbHelper);
+    await ShiftAutoCloseConfigService.save(
+      enabled: _autoCloseShiftEnabled,
+      cutoffHour: _autoCloseCutoffHour,
+    );
 
     if (widget.printerService != null) {
       final pCfg = widget.printerService!.config.copyWith(
@@ -1250,6 +1260,90 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                   activeThumbColor: const Color(0xFF2E7D32),
                   onChanged: (val) => setState(() => _redondeoHabilitado = val),
                 ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        // Cierre Automático de Turno por Cambio de Día (Offline-First)
+        Card(
+          elevation: 1,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.schedule_send_outlined, color: Color(0xFF1F4E79), size: 22),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Cierre Automático de Turno Diario',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF1F4E79)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const Key('settings_auto_close_shift_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Cierre automático de turno al finalizar el día',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Si un turno quedó abierto de un día operativo anterior, el sistema ejecutará automáticamente un Corte Z en teórico (discrepancia \$0.00) al cambiar de día sin requerir internet.',
+                  ),
+                  value: _autoCloseShiftEnabled,
+                  activeThumbColor: const Color(0xFF1F4E79),
+                  onChanged: (val) => setState(() => _autoCloseShiftEnabled = val),
+                ),
+                if (_autoCloseShiftEnabled) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Hora de corte diario (cambio de día operativo):',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Elige 00:00 para medianoche, o una hora posterior (01:00 - 05:00) si tu negocio opera hasta madrugada.',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: 280,
+                    child: DropdownButtonFormField<int>(
+                      key: const Key('settings_auto_close_cutoff_dropdown'),
+                      initialValue: ShiftAutoCloseConfigService.availableCutoffHours.contains(_autoCloseCutoffHour)
+                          ? _autoCloseCutoffHour
+                          : 0,
+                      decoration: const InputDecoration(
+                        labelText: 'Hora de corte diario',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.access_time),
+                        isDense: true,
+                      ),
+                      items: ShiftAutoCloseConfigService.availableCutoffHours
+                          .map(
+                            (hour) => DropdownMenuItem<int>(
+                              value: hour,
+                              child: Text(ShiftAutoCloseConfigService.formatHourLabel(hour)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setState(() => _autoCloseCutoffHour = val);
+                        }
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -2318,6 +2412,18 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                     if (mounted) setState(() {});
                   },
                 ),
+                const Divider(height: 24),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Modo Solo Local (Sin Servidor)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  subtitle: const Text('Suspende llamadas de sincronización y peticiones en segundo plano para maximizar el ahorro de batería en Android y tablets.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                  value: ApiConfigService.instance.offlineOnlyMode,
+                  activeTrackColor: const Color(0xFF1F4E79),
+                  onChanged: (val) async {
+                    await ApiConfigService.instance.setOfflineOnlyMode(val);
+                    if (mounted) setState(() {});
+                  },
+                ),
               ],
             ),
           ),
@@ -2397,13 +2503,16 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                       Expanded(
                         child: _detectedPrinters.isNotEmpty
                             ? DropdownButtonFormField<String>(
+                                isExpanded: true,
                                 initialValue: _detectedPrinters.contains(_selectedPrinterName) ? _selectedPrinterName : null,
                                 decoration: const InputDecoration(
                                   labelText: 'Impresora Detectada en Windows',
                                   border: OutlineInputBorder(),
                                   prefixIcon: Icon(Icons.usb),
                                 ),
-                                items: _detectedPrinters.map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+                                items: _detectedPrinters
+                                    .map((p) => DropdownMenuItem(value: p, child: Text(p, overflow: TextOverflow.ellipsis, maxLines: 1)))
+                                    .toList(),
                                 onChanged: (val) => setState(() => _selectedPrinterName = val ?? ''),
                               )
                             : TextField(
@@ -2610,13 +2719,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     try {
       final res = await widget.printerService!.printTestPage();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res.message),
-            backgroundColor: res.success ? const Color(0xFF2E7D32) : const Color(0xFFD32F2F),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        PrinterService.showPrintResultFeedback(context, res);
       }
     } catch (e) {
       if (mounted) {

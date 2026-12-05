@@ -22,12 +22,31 @@ class ResponsiveLayout extends StatelessWidget {
 
   /// Breakpoints estándar según especificación
   static const double mobileBreakpoint = 600.0;
+  static const double compactWidthBreakpoint = 600.0;
+  static const double compactHeightBreakpoint = 500.0;
   static const double desktopBreakpoint = 1024.0;
   static const double minTouchTargetSize = 48.0;
+
+  static final RegExp _shortcutHintRegex = RegExp(
+    r'\s*\[(F\d+|ESC|ENTER|CTRL\+[A-Z0-9]+)\]\s*',
+    caseSensitive: false,
+  );
 
   /// Retorna true si la pantalla es móvil (< 600px)
   static bool isMobile(BuildContext context) =>
       MediaQuery.sizeOf(context).width < mobileBreakpoint;
+
+  /// Retorna true si el ancho es compacto (< 600px)
+  static bool isCompactWidth(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < compactWidthBreakpoint;
+
+  /// Retorna true si el alto es compacto (< 500px, ej. teléfono en horizontal)
+  static bool isCompactHeight(BuildContext context) =>
+      MediaQuery.sizeOf(context).height < compactHeightBreakpoint;
+
+  /// Retorna true en pantallas chicas (móvil vertical o teléfono horizontal)
+  static bool isCompactScreen(BuildContext context) =>
+      isCompactWidth(context) || isCompactHeight(context);
 
   /// Retorna true si la pantalla es tablet (600px - 1023px)
   static bool isTablet(BuildContext context) {
@@ -38,6 +57,22 @@ class ResponsiveLayout extends StatelessWidget {
   /// Retorna true si la pantalla es escritorio (>= 1024px)
   static bool isDesktop(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= desktopBreakpoint;
+
+  /// Retorna etiqueta adaptada para botones/chips: en escritorio conserva el texto
+  /// completo con atajos ([F1], [ENTER], [ESC], etc.); en pantallas compactas
+  /// usa [compact] o elimina automáticamente las leyendas de atajos de teclado.
+  static String buttonLabel(
+    BuildContext context, {
+    required String desktop,
+    String? compact,
+  }) {
+    if (!isCompactScreen(context)) return desktop;
+    if (compact != null) return compact;
+    return desktop
+        .replaceAll(_shortcutHintRegex, ' ')
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+  }
 
   /// Retorna el tipo de pantalla actual
   static DeviceScreenType deviceType(BuildContext context) {
@@ -84,11 +119,17 @@ class ResponsiveLayout extends StatelessWidget {
 /// Extensiones ergonómicas para BuildContext
 extension ResponsiveExtension on BuildContext {
   bool get isMobile => ResponsiveLayout.isMobile(this);
+  bool get isCompactWidth => ResponsiveLayout.isCompactWidth(this);
+  bool get isCompactHeight => ResponsiveLayout.isCompactHeight(this);
+  bool get isCompactScreen => ResponsiveLayout.isCompactScreen(this);
   bool get isTablet => ResponsiveLayout.isTablet(this);
   bool get isDesktop => ResponsiveLayout.isDesktop(this);
   DeviceScreenType get deviceType => ResponsiveLayout.deviceType(this);
   double get screenWidth => ResponsiveLayout.screenWidth(this);
   double get screenHeight => ResponsiveLayout.screenHeight(this);
+
+  String buttonLabel({required String desktop, String? compact}) =>
+      ResponsiveLayout.buttonLabel(this, desktop: desktop, compact: compact);
 
   T responsiveValue<T>({
     required T mobile,

@@ -175,6 +175,26 @@ class _ServerConnectionDialogState extends State<ServerConnectionDialog> {
                     ),
                     const SizedBox(height: 16),
 
+                    SwitchListTile.adaptive(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Modo Solo Local (Sin Servidor)',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
+                      subtitle: const Text(
+                        'Ahorro de batería y datos: suspende la sincronización periódica en segundo plano para operar 100% autónomo.',
+                        style: TextStyle(fontSize: 11, color: Colors.black54),
+                      ),
+                      value: _configService.offlineOnlyMode,
+                      activeTrackColor: const Color(0xFF1F4E79),
+                      onChanged: (val) async {
+                        await _configService.setOfflineOnlyMode(val);
+                        if (mounted) setState(() {});
+                      },
+                    ),
+
+                    const SizedBox(height: 12),
+
                     const Text(
                       'Dirección URL o Dominio del Backend:',
                       style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),

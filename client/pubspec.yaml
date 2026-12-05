@@ -15,10 +15,13 @@ dependencies:
   http: ^1.6.0
   sqflite_common_ffi_web: ^1.2.0
   intl: ^0.20.3
-  file_picker: 8.1.2
+  file_picker: ^8.1.7
   csv: 6.0.0
-  shared_preferences: ^2.5.6
+  shared_preferences: 2.3.5
   pdf: ^3.13.1
+
+dependency_overrides:
+  shared_preferences_android: 2.3.4
 dev_dependencies:
   flutter_test:
     sdk: flutter

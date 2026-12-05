@@ -153,6 +153,7 @@ class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: tarifa,
                       decoration: const InputDecoration(
                         labelText: 'Tarifa Asignada',
@@ -160,10 +161,10 @@ class _ClientSelectionDialogState extends State<ClientSelectionDialog> {
                         isDense: true,
                       ),
                       items: const [
-                        DropdownMenuItem(value: 'Público', child: Text('Público (Estándar)')),
-                        DropdownMenuItem(value: 'Cerrajero', child: Text('Cerrajero')),
-                        DropdownMenuItem(value: 'Taller', child: Text('Taller Mecánico')),
-                        DropdownMenuItem(value: 'Mayoreo', child: Text('Mayoreo')),
+                        DropdownMenuItem(value: 'Público', child: Text('Público (Estándar)', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                        DropdownMenuItem(value: 'Cerrajero', child: Text('Cerrajero', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                        DropdownMenuItem(value: 'Taller', child: Text('Taller Mecánico', overflow: TextOverflow.ellipsis, maxLines: 1)),
+                        DropdownMenuItem(value: 'Mayoreo', child: Text('Mayoreo', overflow: TextOverflow.ellipsis, maxLines: 1)),
                       ],
                       onChanged: (v) {
                         if (v != null) setQuickState(() => tarifa = v);

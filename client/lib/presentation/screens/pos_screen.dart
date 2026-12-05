@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/local/database_helper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 // Modelos y Repositorios Locales
 import '../../core/string_utils.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../../data/local/models.dart';
 import '../../data/local/business_config.dart';
 import '../../data/sync/sync_worker.dart';
@@ -112,6 +112,11 @@ class _PosScreenState extends State<PosScreen> {
   final StringBuffer _globalBarcodeBuffer = StringBuffer();
   DateTime _lastGlobalKeyTime = DateTime.now();
 
+  // Ciclo de vida y verificación periódica de cierre automático diario
+  AppLifecycleListener? _lifecycleListener;
+  Timer? _autoCloseTimer;
+  bool _isCheckingAutoCloseUi = false;
+
   bool _handleHardwareScanWedge(KeyEvent event) {
     if (_activeModuleIndex != 0) return false;
     if (_searchFocusNode.hasFocus) return false;
@@ -149,11 +154,26 @@ class _PosScreenState extends State<PosScreen> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleHardwareScanWedge);
+    BusinessConfig.notifier.addListener(_onBusinessConfigChanged);
     _loadBusinessBranding();
     widget.alertsController.loadAlerts(silent: true);
 
+    // Disparador 2: Al volver de segundo plano (NO cerrar al minimizar en el mismo día)
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        _runAutoCloseCheckIfNeeded(promptOpenShift: true);
+      },
+    );
+
+    // Disparador 3: Verificación ligera cada 60s por si la terminal cruza medianoche encendida
+    _autoCloseTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+      _runAutoCloseCheckIfNeeded(promptOpenShift: true);
+    });
+
+    // Disparador 1: Al iniciar / entrar a PosScreen (antes de validar si hay turno activo)
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       _refocusSearch();
+      await _runAutoCloseCheckIfNeeded(promptOpenShift: false);
       await widget.shiftController.checkActiveShift();
       if (!widget.shiftController.hasActiveShift && mounted) {
         await OpenShiftDialog.show(context, widget.shiftController);
@@ -162,16 +182,61 @@ class _PosScreenState extends State<PosScreen> {
     });
   }
 
+  Future<bool> _runAutoCloseCheckIfNeeded({required bool promptOpenShift}) async {
+    if (!mounted || _isCheckingAutoCloseUi) return false;
+    _isCheckingAutoCloseUi = true;
+    try {
+      final result = await widget.shiftController.checkAndRunAutoCloseIfNeeded();
+      if (result != null && mounted) {
+        final openLocal = result.closedShift.fechaApertura.toLocal();
+        final dd = openLocal.day.toString().padLeft(2, '0');
+        final mm = openLocal.month.toString().padLeft(2, '0');
+        final yyyy = openLocal.year;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(
+                'El turno del $dd/$mm/$yyyy se cerró automáticamente al cambiar de día (Corte Z en teórico)',
+              ),
+              backgroundColor: const Color(0xFF1F4E79),
+              duration: const Duration(seconds: 6),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+
+        if (promptOpenShift && mounted) {
+          await OpenShiftDialog.show(context, widget.shiftController);
+          if (mounted) _refocusSearch();
+        }
+        return true;
+      }
+      return false;
+    } finally {
+      _isCheckingAutoCloseUi = false;
+    }
+  }
+
+  void _onBusinessConfigChanged() {
+    if (!mounted) return;
+    final cfg = BusinessConfig.current;
+    setState(() {
+      _currentBusinessName = cfg.negocioNombre.isNotEmpty ? cfg.negocioNombre : widget.nombreNegocio;
+      _currentBusinessSubtitle = cfg.negocioLeyenda;
+      _currentLogoBase64 = cfg.logoBase64;
+      _pdfSaveDirectory = cfg.rutaGuardadoPdf;
+    });
+  }
+
   Future<void> _loadBusinessBranding() async {
     try {
-      final config = await (widget.dbHelper ?? DatabaseHelper.instance).getAllConfig();
-      final prefs = await SharedPreferences.getInstance();
+      final cfg = await BusinessConfig.load(dbHelper: widget.dbHelper);
       if (mounted) {
         setState(() {
-          _currentBusinessName = config['negocio_nombre'] ?? prefs.getString('negocio_nombre') ?? widget.nombreNegocio;
-          _currentBusinessSubtitle = config['negocio_leyenda'] ?? prefs.getString('negocio_leyenda') ?? 'Cerrajería y Electrónica';
-          _currentLogoBase64 = config['logo_base64'] ?? prefs.getString('logo_base64');
-          _pdfSaveDirectory = config['ruta_guardado_pdf'] ?? prefs.getString('ruta_guardado_pdf') ?? r'C:\POS\Cotizaciones';
+          _currentBusinessName = cfg.negocioNombre.isNotEmpty ? cfg.negocioNombre : widget.nombreNegocio;
+          _currentBusinessSubtitle = cfg.negocioLeyenda;
+          _currentLogoBase64 = cfg.logoBase64;
+          _pdfSaveDirectory = cfg.rutaGuardadoPdf;
         });
       }
     } catch (_) {}
@@ -179,6 +244,9 @@ class _PosScreenState extends State<PosScreen> {
 
   @override
   void dispose() {
+    _autoCloseTimer?.cancel();
+    _lifecycleListener?.dispose();
+    BusinessConfig.notifier.removeListener(_onBusinessConfigChanged);
     HardwareKeyboard.instance.removeHandler(_handleHardwareScanWedge);
     _searchController.dispose();
     _searchFocusNode.dispose();
@@ -209,11 +277,14 @@ class _PosScreenState extends State<PosScreen> {
 
   void _openSalesHistory() => _switchModule(4);
 
-  /// Mantiene anclado el foco en la barra de búsqueda / escáner de forma 100% segura
+  /// Mantiene anclado el foco en la barra de búsqueda / escáner en escritorio.
+  /// En pantallas compactas/táctiles omite el auto-enfoque para no levantar el teclado virtual.
   void _refocusSearch() {
     if (!mounted) return;
+    if (ResponsiveLayout.isCompactScreen(context)) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (ResponsiveLayout.isCompactScreen(context)) return;
       if (_activeModuleIndex != 0) return;
       final modalRoute = ModalRoute.of(context);
       if (modalRoute != null && !modalRoute.isCurrent) return;
@@ -316,30 +387,34 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   Future<void> _tryAddProduct(Product product, {double quantity = 1.0}) async {
+    // Consultar existencia fresca en SQLite local para garantizar Soft-Stop exacto en modo offline
+    final freshProd = await widget.cartController.salesRepository.findProductById(product.id) ?? product;
+    widget.cartController.cacheProduct(freshProd);
+
     final existingIndex = widget.cartController.items.indexWhere(
-      (i) => i.productoId == product.id && !i.hasDynamicInsumo,
+      (i) => i.productoId == freshProd.id && !i.hasDynamicInsumo,
     );
-    final double currentInCart = product.esServicio
+    final double currentInCart = freshProd.esServicio
         ? (existingIndex != -1 ? widget.cartController.items[existingIndex].cantidad : 0.0)
-        : widget.cartController.getReservedQuantityInCart(product.id);
+        : widget.cartController.getReservedQuantityInCart(freshProd.id);
     final double targetTotal = currentInCart + quantity;
 
-    final effectiveStock = await widget.cartController.getEffectiveStockForProduct(product);
+    final effectiveStock = await widget.cartController.getEffectiveStockForProduct(freshProd);
 
     if (effectiveStock != double.infinity && targetTotal > effectiveStock) {
       if (!mounted) return;
       final decision = await InsufficientStockDialog.show(
         context: context,
-        productName: product.nombre,
+        productName: freshProd.nombre,
         currentStock: effectiveStock,
         requestedQuantity: targetTotal,
-        location: product.ubicacion,
+        location: freshProd.ubicacion,
       );
 
       if (decision == InsufficientStockDecision.allowNegative) {
-        widget.cartController.addProduct(product, quantity: quantity);
+        widget.cartController.addProduct(freshProd, quantity: quantity);
       } else if (decision == InsufficientStockDecision.adjustToLimit) {
-        final double otherReserved = !product.esServicio
+        final double otherReserved = !freshProd.esServicio
             ? (currentInCart - (existingIndex != -1 ? widget.cartController.items[existingIndex].cantidad : 0.0))
             : 0.0;
         final double maxDirectAllowed = effectiveStock - otherReserved;
@@ -351,7 +426,7 @@ class _PosScreenState extends State<PosScreen> {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text('Operación cancelada: No se agregó "${product.nombre}" por falta de existencias.'),
+                content: Text('Operación cancelada: No se agregó "${freshProd.nombre}" por falta de existencias.'),
                 backgroundColor: Colors.orange.shade800,
                 duration: const Duration(seconds: 2),
               ),
@@ -361,12 +436,12 @@ class _PosScreenState extends State<PosScreen> {
           if (existingIndex != -1) {
             widget.cartController.updateQuantity(widget.cartController.items[existingIndex].id, maxDirectAllowed);
           } else {
-            widget.cartController.addProduct(product, quantity: maxDirectAllowed);
+            widget.cartController.addProduct(freshProd, quantity: maxDirectAllowed);
           }
         }
       }
     } else {
-      widget.cartController.addProduct(product, quantity: quantity);
+      widget.cartController.addProduct(freshProd, quantity: quantity);
     }
     _refocusSearch();
   }
@@ -378,13 +453,14 @@ class _PosScreenState extends State<PosScreen> {
       return;
     }
 
-    // Si es un servicio con insumo dinámico vinculado, validar el stock físico de la llave
+    // Si es un servicio con insumo dinámico vinculado, validar el stock físico fresco en SQLite
     if (item.hasDynamicInsumo) {
       final insumoId = item.insumoUtilizadoId!;
-      Product? insumo = widget.cartController.getProductFromCache(insumoId);
-      if (insumo == null) {
-        insumo = await widget.cartController.salesRepository.findProductById(insumoId);
-        if (insumo != null) widget.cartController.cacheProduct(insumo);
+      Product? insumo = await widget.cartController.salesRepository.findProductById(insumoId);
+      if (insumo != null) {
+        widget.cartController.cacheProduct(insumo);
+      } else {
+        insumo = widget.cartController.getProductFromCache(insumoId);
       }
       final double stockInsumo = insumo?.stockActual ?? item.stockDisponible;
       final double factor = item.cantidad > 0 ? (item.cantidadInsumoConsumida / item.cantidad) : 1.0;
@@ -421,33 +497,40 @@ class _PosScreenState extends State<PosScreen> {
       return;
     }
 
-    Product? prod = widget.cartController.getProductFromCache(item.productoId);
-    if (prod == null) {
-      prod = await widget.cartController.salesRepository.findProductById(item.productoId);
-      if (prod != null) widget.cartController.cacheProduct(prod);
+    Product? prod = await widget.cartController.salesRepository.findProductById(item.productoId);
+    if (prod != null) {
+      widget.cartController.cacheProduct(prod);
+    } else {
+      prod = widget.cartController.getProductFromCache(item.productoId);
     }
 
     final double effectiveStock = prod != null
         ? await widget.cartController.getEffectiveStockForProduct(prod)
         : item.stockDisponible;
 
-    if (effectiveStock != double.infinity && newQuantity > effectiveStock) {
+    final double otherReserved = (prod != null && !prod.esServicio)
+        ? (widget.cartController.getReservedQuantityInCart(item.productoId) - item.cantidad).clamp(0.0, double.infinity)
+        : 0.0;
+    final double totalRequired = otherReserved + newQuantity;
+
+    if (effectiveStock != double.infinity && totalRequired > effectiveStock) {
       if (!mounted) return;
       final decision = await InsufficientStockDialog.show(
         context: context,
         productName: item.nombre,
         currentStock: effectiveStock,
-        requestedQuantity: newQuantity,
+        requestedQuantity: totalRequired,
         location: item.ubicacion,
       );
 
       if (decision == InsufficientStockDecision.allowNegative) {
         widget.cartController.updateQuantity(item.id, newQuantity);
       } else if (decision == InsufficientStockDecision.adjustToLimit) {
-        if (effectiveStock <= 0) {
+        final double maxAllowedForLine = effectiveStock - otherReserved;
+        if (maxAllowedForLine <= 0) {
           widget.cartController.removeItem(item.id);
         } else {
-          widget.cartController.updateQuantity(item.id, effectiveStock);
+          widget.cartController.updateQuantity(item.id, maxAllowedForLine);
         }
       }
     } else {
@@ -609,6 +692,10 @@ class _PosScreenState extends State<PosScreen> {
   void _triggerCheckout() async {
     if (widget.cartController.isEmpty) return;
 
+    // Disparador 4: Validar cierre automático por cambio de día antes de abrir cobro
+    await _runAutoCloseCheckIfNeeded(promptOpenShift: false);
+    if (!mounted) return;
+
     if (!widget.shiftController.hasActiveShift) {
       final opened = await OpenShiftDialog.show(context, widget.shiftController);
       if (!opened) return;
@@ -642,17 +729,13 @@ class _PosScreenState extends State<PosScreen> {
 
       final folioTicket = 'TK-${DateTime.now().millisecondsSinceEpoch.toString().safeSub(7)}';
 
-      final cfg = BusinessConfig.current;
+      final cfg = await BusinessConfig.ensureLoaded(dbHelper: widget.dbHelper);
       final double resolvedTotal = checkoutResult.totalFinal > 0
           ? checkoutResult.totalFinal
           : (currentTotalBeforeCheckout + checkoutResult.ajusteRedondeo);
-      final ticketData = TicketPrintData(
-        negocioNombre: cfg.negocioNombre.isNotEmpty ? cfg.negocioNombre : widget.nombreNegocio,
-        negocioLeyenda: cfg.negocioLeyenda,
-        rfc: cfg.negocioRfc,
-        direccion: cfg.negocioDireccion,
-        telefono: cfg.negocioTelefono,
-        mensajeSuperior: cfg.ticketHeader,
+      final ticketData = TicketPrintData.fromBusinessConfig(
+        config: cfg,
+        fallbackNegocioNombre: widget.nombreNegocio,
         folio: folioTicket,
         fecha: DateTime.now(),
         cajero: widget.authController.currentUser?.nombre ?? widget.usuarioId,
@@ -669,48 +752,16 @@ class _PosScreenState extends State<PosScreen> {
                 PaymentMethodBreakdown(metodo: 'Liquidado', monto: resolvedTotal),
               ],
         cambio: checkoutResult.cambio,
-        piePagina: cfg.ticketFooter,
-        garantia: cfg.ticketGarantia,
         notasTicket: checkoutResult.notasTicket,
-        fontFamily: cfg.ticketFontFamily,
-        mostrarLogo: cfg.ticketMostrarLogo,
-        mostrarNombre: cfg.ticketMostrarNombre,
-        mostrarContacto: cfg.ticketMostrarContacto,
-        mostrarFolioFecha: cfg.ticketMostrarFolioFecha,
-        mostrarCajero: cfg.ticketMostrarCajero,
-        mostrarCliente: cfg.ticketMostrarCliente,
-        mostrarDescuentosRedondeo: cfg.ticketMostrarDescuentosRedondeo,
-        mostrarTotalLetra: cfg.ticketMostrarTotalLetra,
-        mostrarCodigoBarras: cfg.ticketMostrarCodigoBarras,
       );
 
       final res = await widget.printerService.printSaleTicketAsync(
         ticketData,
-        openCashDrawer: true,
+        openCashDrawer: cfg.ticketAbrirCajon,
       );
 
       if (mounted) {
-        if (res.success) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(res.message), backgroundColor: const Color(0xFF2E7D32)),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(res.message),
-              backgroundColor: Colors.orange.shade800,
-              action: res.plainTextTicket != null
-                  ? SnackBarAction(
-                      label: 'Ver Ticket',
-                      textColor: Colors.white,
-                      onPressed: () {
-                        PrinterService.showThermalPreviewDialog(context, res.plainTextTicket!);
-                      },
-                    )
-                  : null,
-            ),
-          );
-        }
+        PrinterService.showPrintResultFeedback(context, res);
       }
 
       // Disparar sincronización inmediata de la venta y actualizar alertas
@@ -1233,6 +1284,7 @@ class _PosScreenState extends State<PosScreen> {
                                     authController: widget.authController,
                                     printerService: widget.printerService,
                                     activeShiftId: widget.shiftController.activeShiftId,
+                                    isActive: _activeModuleIndex == 4,
                                     showAppBar: false,
                                   )
                                 : const SizedBox.shrink(),
@@ -1345,7 +1397,7 @@ class _PosScreenState extends State<PosScreen> {
                 ),
               ),
             ),
-            SyncStatusBadge(syncWorker: widget.syncWorker),
+            SyncStatusBadge(syncWorker: widget.syncWorker, onDarkBackground: true),
             IconButton(
               icon: const Icon(Icons.lock_outline, color: Color(0xFFFF8A80), size: 20),
               tooltip: 'Bloquear Terminal / Salir',
@@ -1505,7 +1557,7 @@ class _PosScreenState extends State<PosScreen> {
                   const SizedBox(width: 6),
 
                   // Sincronización Outbox
-                  SyncStatusBadge(syncWorker: widget.syncWorker),
+                  SyncStatusBadge(syncWorker: widget.syncWorker, onDarkBackground: true),
                   const SizedBox(width: 4),
 
                   // Bloqueo / Salir
@@ -1657,8 +1709,8 @@ class _PosScreenState extends State<PosScreen> {
           decoration: InputDecoration(
             isDense: true,
             hintText: isCompact
-                ? 'Buscar por clave, barra o nombre... [F1]'
-                : 'Clave/SKU, Barra, Nombre o con % (ej. %jetta, %phillips)... [F1]',
+                ? context.buttonLabel(desktop: 'Buscar por clave, barra o nombre... [F1]', compact: 'Buscar por clave, barra o nombre...')
+                : context.buttonLabel(desktop: 'Clave/SKU, Barra, Nombre o con % (ej. %jetta, %phillips)... [F1]', compact: 'Clave/SKU, Barra o Nombre...'),
             prefixIcon: const Icon(Icons.search, color: Color(0xFF1F4E79)),
             border: const OutlineInputBorder(),
             filled: true,
@@ -1690,7 +1742,10 @@ class _PosScreenState extends State<PosScreen> {
                   elevation: 0,
                 ),
                 icon: const Icon(Icons.search, size: 15),
-                label: const Text('Buscar [F1]', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                label: Text(
+                  context.buttonLabel(desktop: 'Buscar [F1]', compact: 'Buscar'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
+                ),
                 onPressed: _openAdvancedProductSearch,
               ),
               const SizedBox(width: 4),
@@ -1703,7 +1758,10 @@ class _PosScreenState extends State<PosScreen> {
                   side: const BorderSide(color: Color(0xFFCFD8DC)),
                 ),
                 icon: const Icon(Icons.add_shopping_cart, size: 15),
-                label: const Text('[F10] Común', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                label: Text(
+                  context.buttonLabel(desktop: '[F10] Común', compact: 'Art. Común'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
+                ),
                 onPressed: () {
                   CommonArticleDialog.show(context, widget.cartController).then((_) => _refocusSearch());
                 },
@@ -1718,7 +1776,10 @@ class _PosScreenState extends State<PosScreen> {
                   side: const BorderSide(color: Color(0xFFCFD8DC)),
                 ),
                 icon: const Icon(Icons.swap_horiz, size: 15),
-                label: const Text('[F9] E/S Caja', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                label: Text(
+                  context.buttonLabel(desktop: '[F9] E/S Caja', compact: 'E/S Caja'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
+                ),
                 onPressed: _openCashMovement,
               ),
               const SizedBox(width: 4),
@@ -1731,7 +1792,10 @@ class _PosScreenState extends State<PosScreen> {
                   side: const BorderSide(color: Color(0xFFFFCC80)),
                 ),
                 icon: const Icon(Icons.pause_circle_outline, size: 15),
-                label: const Text('Pausar [F6]', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                label: Text(
+                  context.buttonLabel(desktop: 'Pausar [F6]', compact: 'Pausar'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
+                ),
                 onPressed: _handleHoldSaleWithAlias,
               ),
               const SizedBox(width: 4),
@@ -1749,7 +1813,10 @@ class _PosScreenState extends State<PosScreen> {
                       elevation: count > 0 ? 1 : 0,
                     ),
                     icon: const Icon(Icons.folder_open, size: 15),
-                    label: Text('Pausados ($count) [F7]', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                    label: Text(
+                      context.buttonLabel(desktop: 'Pausados ($count) [F7]', compact: 'Pausados ($count)'),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
+                    ),
                     onPressed: _showHeldSalesModal,
                   );
                 },
@@ -2394,7 +2461,10 @@ class _PosScreenState extends State<PosScreen> {
                   minimumSize: const Size(44, 44),
                 ),
                 icon: const Icon(Icons.request_quote_outlined, size: 18),
-                label: const Text('COTIZAR [F8]', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                label: Text(
+                  context.buttonLabel(desktop: 'COTIZAR [F8]', compact: 'COTIZAR'),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
                 onPressed: widget.cartController.isEmpty ? null : _openQuoteDialog,
               ),
               const SizedBox(width: 8),
@@ -2407,9 +2477,9 @@ class _PosScreenState extends State<PosScreen> {
                   minimumSize: const Size(110, 44),
                 ),
                 icon: const Icon(Icons.point_of_sale, size: 20),
-                label: const Text(
-                  'COBRAR [F12]',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                label: Text(
+                  context.buttonLabel(desktop: 'COBRAR [F12]', compact: 'COBRAR'),
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                 ),
                 onPressed: widget.cartController.isEmpty ? null : _triggerCheckout,
               ),
@@ -2471,9 +2541,9 @@ class _PosScreenState extends State<PosScreen> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
                 ),
                 icon: const Icon(Icons.request_quote_outlined),
-                label: const Text(
-                  'COTIZAR / TICKET DIGITAL [F8]',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                label: Text(
+                  context.buttonLabel(desktop: 'COTIZAR / TICKET DIGITAL [F8]', compact: 'COTIZAR / TICKET'),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                 ),
                 onPressed: widget.cartController.isEmpty ? null : _openQuoteDialog,
               ),
@@ -2524,9 +2594,9 @@ class _PosScreenState extends State<PosScreen> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
                 ),
                 onPressed: widget.cartController.isEmpty ? null : _triggerCheckout,
-                child: const Text(
-                  'COBRAR [F12]',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 1),
+                child: Text(
+                  context.buttonLabel(desktop: 'COBRAR [F12]', compact: 'COBRAR'),
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, letterSpacing: 1),
                 ),
               ),
             ],
@@ -2787,7 +2857,10 @@ class _PosScreenState extends State<PosScreen> {
           const Divider(),
           ListTile(
             leading: const Icon(Icons.monetization_on_outlined, color: Color(0xFF2E7D32)),
-            title: const Text('🧮 Corte de Caja [F11]', style: TextStyle(fontWeight: FontWeight.bold)),
+            title: Text(
+              context.buttonLabel(desktop: '🧮 Corte de Caja [F11]', compact: '🧮 Corte de Caja'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
             onTap: () {
               Navigator.pop(context);
               _openShiftCutModal();
@@ -2795,7 +2868,10 @@ class _PosScreenState extends State<PosScreen> {
           ),
           ListTile(
             leading: const Icon(Icons.swap_horiz, color: Color(0xFF1F4E79)),
-            title: const Text('💵 Movimiento de Caja [F9]', style: TextStyle(fontWeight: FontWeight.bold)),
+            title: Text(
+              context.buttonLabel(desktop: '💵 Movimiento de Caja [F9]', compact: '💵 Movimiento de Caja'),
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
             onTap: () {
               Navigator.pop(context);
               _openCashMovement();
@@ -2936,7 +3012,10 @@ class _PosScreenState extends State<PosScreen> {
                     minimumSize: const Size(44, 34),
                   ),
                   icon: const Icon(Icons.search, size: 14),
-                  label: const Text('Buscar [F1]', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  label: Text(
+                    context.buttonLabel(desktop: 'Buscar [F1]', compact: 'Buscar'),
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
                   onPressed: _openAdvancedProductSearch,
                 ),
                 const SizedBox(width: 6),
@@ -2949,7 +3028,10 @@ class _PosScreenState extends State<PosScreen> {
                     side: const BorderSide(color: Color(0xFFCFD8DC)),
                   ),
                   icon: const Icon(Icons.add_shopping_cart, size: 14),
-                  label: const Text('Art. Común [F10]', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  label: Text(
+                    context.buttonLabel(desktop: 'Art. Común [F10]', compact: 'Art. Común'),
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
                   onPressed: () => CommonArticleDialog.show(context, widget.cartController).then((_) => _refocusSearch()),
                 ),
                 const SizedBox(width: 6),
@@ -2962,7 +3044,10 @@ class _PosScreenState extends State<PosScreen> {
                     side: const BorderSide(color: Color(0xFFCFD8DC)),
                   ),
                   icon: const Icon(Icons.swap_horiz, size: 14),
-                  label: const Text('Caja [F9]', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  label: Text(
+                    context.buttonLabel(desktop: 'Caja [F9]', compact: 'Caja'),
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
                   onPressed: _openCashMovement,
                 ),
                 const SizedBox(width: 6),
@@ -2975,7 +3060,13 @@ class _PosScreenState extends State<PosScreen> {
                     side: const BorderSide(color: Color(0xFFCFD8DC)),
                   ),
                   icon: const Icon(Icons.pause_circle_outline, size: 14),
-                  label: Text('Pendientes (${widget.cartController.heldSalesCount}) [F7]', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  label: Text(
+                    context.buttonLabel(
+                      desktop: 'Pendientes (${widget.cartController.heldSalesCount}) [F7]',
+                      compact: 'Pendientes (${widget.cartController.heldSalesCount})',
+                    ),
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
                   onPressed: _showHeldSalesModal,
                 ),
               ],
@@ -3090,11 +3181,41 @@ class _PosScreenState extends State<PosScreen> {
                     ),
                     const SizedBox(height: 4),
 
-                    // Fila 2: Chips informativos (Ubicación, Tarifa)
+                    // Fila 2: Chips informativos (Clave/SKU, Insumo, Ubicación, Tarifa)
                     Wrap(
                       spacing: 6,
                       runSpacing: 4,
                       children: [
+                        if ((item.sku != null && item.sku!.trim().isNotEmpty) ||
+                            (item.productoId.isNotEmpty &&
+                                item.productoId != 'ART-COMUN' &&
+                                !item.productoId.startsWith('SRV-TEMP-')))
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFE8EEF4),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(color: const Color(0xFFB0BEC5)),
+                            ),
+                            child: Text(
+                              'SKU: ${(item.sku != null && item.sku!.trim().isNotEmpty) ? item.sku!.trim() : item.productoId}',
+                              style: const TextStyle(fontSize: 10, color: Color(0xFF1F4E79), fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        if (item.hasDynamicInsumo &&
+                            (item.insumoUtilizadoSku != null && item.insumoUtilizadoSku!.trim().isNotEmpty))
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEDE7F6),
+                              borderRadius: BorderRadius.circular(3),
+                              border: Border.all(color: const Color(0xFFB39DDB)),
+                            ),
+                            child: Text(
+                              'Insumo: ${item.insumoUtilizadoSku!.trim()}',
+                              style: const TextStyle(fontSize: 10, color: Color(0xFF4527A0), fontWeight: FontWeight.bold),
+                            ),
+                          ),
                         if (item.ubicacion != null && item.ubicacion!.isNotEmpty)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
@@ -3390,7 +3511,10 @@ class _PosScreenState extends State<PosScreen> {
                           label: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              'COBRAR AHORA (\$${total.toStringAsFixed(2)}) [F12]',
+                              context.buttonLabel(
+                                desktop: 'COBRAR AHORA (\$${total.toStringAsFixed(2)}) [F12]',
+                                compact: 'COBRAR AHORA (\$${total.toStringAsFixed(2)})',
+                              ),
                               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                             ),
                           ),
@@ -3411,7 +3535,10 @@ class _PosScreenState extends State<PosScreen> {
                                 foregroundColor: const Color(0xFF1F4E79),
                               ),
                               icon: const Icon(Icons.request_quote_outlined, size: 18),
-                              label: const Text('Cotizar [F8]', style: TextStyle(fontWeight: FontWeight.bold)),
+                              label: Text(
+                                context.buttonLabel(desktop: 'Cotizar [F8]', compact: 'Cotizar'),
+                                style: const TextStyle(fontWeight: FontWeight.bold),
+                              ),
                               onPressed: () {
                                 Navigator.pop(ctx);
                                 _openQuoteDialog();
@@ -3427,7 +3554,10 @@ class _PosScreenState extends State<PosScreen> {
                                 foregroundColor: Colors.orange.shade900,
                               ),
                               icon: const Icon(Icons.pause_circle_outline, size: 18),
-                              label: const Text('En Espera [F6]', style: TextStyle(fontWeight: FontWeight.bold)),
+                              label: Text(
+                                context.buttonLabel(desktop: 'En Espera [F6]', compact: 'En Espera'),
+                                style: const TextStyle(fontWeight: FontWeight.bold),
+                              ),
                               onPressed: () {
                                 Navigator.pop(ctx);
                                 _handleHoldSaleWithAlias();

@@ -1,6 +1,7 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../../core/department_theme.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../../data/local/models.dart';
 import '../../data/repositories/product_repository.dart';
 
@@ -243,8 +244,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.productToEdit != null;
+    final isCompactW = ResponsiveLayout.isCompactWidth(context);
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text(isEditing ? 'Editar Producto / Servicio' : 'Nuevo Producto / Servicio'),
         backgroundColor: const Color(0xFF1F4E79),
@@ -262,7 +266,13 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
           : Form(
               key: _formKey,
               child: ListView(
-                padding: const EdgeInsets.all(16.0),
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  isCompactW ? 12.0 : 16.0,
+                  14.0,
+                  isCompactW ? 12.0 : 16.0,
+                  bottomInset + 24.0,
+                ),
                 children: [
                   // 1. Switch Principal: ¿Es un Servicio? vs Producto Físico
                   Card(
@@ -314,12 +324,14 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               children: [
                                 Icon(Icons.account_tree_outlined, size: 18, color: Colors.cyan.shade900),
                                 const SizedBox(width: 8),
-                                Text(
-                                  '¿Para qué departamentos aplica este servicio?',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                    color: Colors.cyan.shade900,
+                                Expanded(
+                                  child: Text(
+                                    '¿Para qué departamentos aplica este servicio?',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 14,
+                                      color: Colors.cyan.shade900,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -536,11 +548,13 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                           children: [
                             const Icon(Icons.price_change, color: Color(0xFF1F4E79), size: 20),
                             const SizedBox(width: 8),
-                            Text(
-                              _esServicio
-                                  ? 'Precios Sugeridos del Servicio por Categoría (Editables en Caja)'
-                                  : 'Esquema de Precios por Nivel (Multi-Tier Pricing)',
-                              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1F4E79)),
+                            Expanded(
+                              child: Text(
+                                _esServicio
+                                    ? 'Precios Sugeridos del Servicio por Categoría (Editables en Caja)'
+                                    : 'Esquema de Precios por Nivel (Multi-Tier Pricing)',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF1F4E79)),
+                              ),
                             ),
                           ],
                         ),
@@ -552,10 +566,10 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                                 child: TextFormField(
                                   controller: _precioCompraController,
                                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Costo Unitario Compra (\$)',
-                                    border: OutlineInputBorder(),
-                                    prefixIcon: Icon(Icons.attach_money),
+                                  decoration: InputDecoration(
+                                    labelText: isCompactW ? 'Costo Compra (\$)' : 'Costo Unitario Compra (\$)',
+                                    border: const OutlineInputBorder(),
+                                    prefixIcon: const Icon(Icons.attach_money),
                                   ),
                                 ),
                               ),
@@ -567,8 +581,8 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                 decoration: InputDecoration(
                                   labelText: _esServicio
-                                      ? 'Precio Público Sugerido (Precio 1) * (\$)'
-                                      : 'Precio 1: Público Casual * (\$)',
+                                      ? (isCompactW ? 'Precio Público * (\$)' : 'Precio Público Sugerido (Precio 1) * (\$)')
+                                      : (isCompactW ? 'Precio Público * (\$)' : 'Precio 1: Público Casual * (\$)'),
                                   border: const OutlineInputBorder(),
                                   prefixIcon: const Icon(Icons.monetization_on, color: Color(0xFF2E7D32)),
                                 ),
@@ -588,10 +602,10 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               child: TextFormField(
                                 controller: _precioCerrajeroController,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                decoration: const InputDecoration(
-                                  labelText: 'Precio Cerrajero / Gremio (Precio 2) (\$)',
-                                  border: OutlineInputBorder(),
-                                  prefixIcon: Icon(Icons.vpn_key, color: Color(0xFF0D47A1)),
+                                decoration: InputDecoration(
+                                  labelText: isCompactW ? 'Precio Cerrajero (\$)' : 'Precio Cerrajero / Gremio (Precio 2) (\$)',
+                                  border: const OutlineInputBorder(),
+                                  prefixIcon: const Icon(Icons.vpn_key, color: Color(0xFF0D47A1)),
                                 ),
                               ),
                             ),
@@ -600,10 +614,10 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               child: TextFormField(
                                 controller: _precioTallerController,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                decoration: const InputDecoration(
-                                  labelText: 'Precio Taller Automotriz (Precio 3) (\$)',
-                                  border: OutlineInputBorder(),
-                                  prefixIcon: Icon(Icons.build, color: Color(0xFF4A148C)),
+                                decoration: InputDecoration(
+                                  labelText: isCompactW ? 'Precio Taller (\$)' : 'Precio Taller Automotriz (Precio 3) (\$)',
+                                  border: const OutlineInputBorder(),
+                                  prefixIcon: const Icon(Icons.build, color: Color(0xFF4A148C)),
                                 ),
                               ),
                             ),
@@ -616,11 +630,11 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               child: TextFormField(
                                 controller: _precioMayoreoController,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                decoration: const InputDecoration(
-                                  labelText: 'Precio Mayoreo (Precio 4) (\$)',
+                                decoration: InputDecoration(
+                                  labelText: isCompactW ? 'Precio Mayoreo (\$)' : 'Precio Mayoreo (Precio 4) (\$)',
                                   hintText: 'Ej. 15.00',
-                                  border: OutlineInputBorder(),
-                                  prefixIcon: Icon(Icons.layers, color: Color(0xFFE65100)),
+                                  border: const OutlineInputBorder(),
+                                  prefixIcon: const Icon(Icons.layers, color: Color(0xFFE65100)),
                                 ),
                               ),
                             ),
@@ -629,10 +643,10 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
                               child: TextFormField(
                                 controller: _cantidadMayoreoController,
                                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                decoration: const InputDecoration(
-                                  labelText: 'Cant. Mínima Mayoreo (Opcional)',
+                                decoration: InputDecoration(
+                                  labelText: isCompactW ? 'Cant. Mayoreo' : 'Cant. Mínima Mayoreo (Opcional)',
                                   hintText: 'Ej. 5 piezas / servicios',
-                                  border: OutlineInputBorder(),
+                                  border: const OutlineInputBorder(),
                                 ),
                               ),
                             ),
@@ -645,52 +659,113 @@ class _ProductFormScreenState extends State<ProductFormScreen> {
 
                   // 4. Departamento, Stock Actual y Stock Mínimo (Solo Productos Físicos)
                   if (!_esServicio) ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            initialValue: kPhysicalDepartments.contains(_departamentoController.text)
-                                ? _departamentoController.text
-                                : 'Residencial',
-                            decoration: const InputDecoration(
-                              labelText: 'Departamento Estandarizado *',
-                              border: OutlineInputBorder(),
-                              prefixIcon: Icon(Icons.category_outlined),
-                            ),
-                            items: _selectableServiceDepartments
-                                .map((dep) => DropdownMenuItem(value: dep, child: Text(dep)))
-                                .toList(),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setState(() => _departamentoController.text = val);
-                              }
-                            },
-                          ),
+                    if (isCompactW) ...[
+                      // Móvil (< 600px): Departamento al 100% del ancho en su propia fila
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue: kPhysicalDepartments.contains(_departamentoController.text)
+                            ? _departamentoController.text
+                            : 'Residencial',
+                        decoration: const InputDecoration(
+                          labelText: 'Departamento *',
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.category_outlined),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: _stockActualController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
-                              labelText: 'Stock Físico Actual',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextFormField(
-                            controller: _stockMinimoController,
-                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
-                              labelText: 'Stock Mínimo (Punto de Reorden)',
-                              border: OutlineInputBorder(),
+                        items: _selectableServiceDepartments
+                            .map(
+                              (dep) => DropdownMenuItem(
+                                value: dep,
+                                child: Text(dep, overflow: TextOverflow.ellipsis, maxLines: 1),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null) {
+                            setState(() => _departamentoController.text = val);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      // Stock Físico y Stock Mínimo en 2 columnas con etiquetas concisas
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _stockActualController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(
+                                labelText: 'Stock Físico',
+                                border: OutlineInputBorder(),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _stockMinimoController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(
+                                labelText: 'Stock Mínimo',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              isExpanded: true,
+                              initialValue: kPhysicalDepartments.contains(_departamentoController.text)
+                                  ? _departamentoController.text
+                                  : 'Residencial',
+                              decoration: const InputDecoration(
+                                labelText: 'Departamento Estandarizado *',
+                                border: OutlineInputBorder(),
+                                prefixIcon: Icon(Icons.category_outlined),
+                              ),
+                              items: _selectableServiceDepartments
+                                  .map(
+                                    (dep) => DropdownMenuItem(
+                                      value: dep,
+                                      child: Text(dep, overflow: TextOverflow.ellipsis, maxLines: 1),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(() => _departamentoController.text = val);
+                                }
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _stockActualController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(
+                                labelText: 'Stock Físico Actual',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _stockMinimoController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              decoration: const InputDecoration(
+                                labelText: 'Stock Mínimo (Punto de Reorden)',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     SwitchListTile(
                       title: const Text('¿Se vende a granel / fraccionado?'),

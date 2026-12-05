@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../../data/repositories/sales_repository.dart';
 import '../../data/repositories/shift_repository.dart';
 
 class ShiftController extends ChangeNotifier {
@@ -10,6 +11,7 @@ class ShiftController extends ChangeNotifier {
   ShiftRecord? _currentShift;
   ShiftSummary? _currentSummary;
   bool _isLoading = false;
+  bool _isCheckingAutoClose = false;
   String? _errorMessage;
 
   ShiftRecord? get currentShift => _currentShift;
@@ -18,6 +20,41 @@ class ShiftController extends ChangeNotifier {
   String get activeShiftId => _currentShift?.id ?? '';
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+
+  /// Verifica si existe un turno abierto de un día operativo anterior y,
+  /// si el cierre automático está habilitado, ejecuta Corte Z en teórico offline.
+  Future<AutoCloseShiftResult?> checkAndRunAutoCloseIfNeeded({
+    DateTime? nowOverride,
+    bool? enabledOverride,
+    int? cutoffHourOverride,
+  }) async {
+    if (_isCheckingAutoClose) return null;
+    _isCheckingAutoClose = true;
+    try {
+      final result = await _shiftRepository.checkAndRunAutoCloseIfNeeded(
+        nowOverride: nowOverride,
+        enabledOverride: enabledOverride,
+        cutoffHourOverride: cutoffHourOverride,
+      );
+      if (result != null) {
+        _currentShift = null;
+        _currentSummary = null;
+        _errorMessage = null;
+        notifyListeners();
+      }
+      return result;
+    } catch (e) {
+      _errorMessage = e.toString();
+      return null;
+    } finally {
+      _isCheckingAutoClose = false;
+    }
+  }
+
+  /// Obtiene el historial reciente de cortes cerrados (incluye flag cierreAutomatico).
+  Future<List<ShiftRecord>> getRecentClosedShifts({int limit = 20}) {
+    return _shiftRepository.getRecentClosedShifts(limit: limit);
+  }
 
   /// Verifica el turno activo al iniciar el sistema
   Future<void> checkActiveShift() async {
@@ -123,6 +160,7 @@ class ShiftController extends ChangeNotifier {
       );
       
       await loadShiftSummary(); // Refresca el Corte X
+      SalesRepository.notifyHistoryChanged();
       _errorMessage = null;
     } catch (e) {
       _errorMessage = e.toString();

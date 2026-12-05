@@ -1461,8 +1461,10 @@ void main() {
       expect(find.text('T-00101'), findsOneWidget);
       expect(find.text('T-00102'), findsNothing);
 
-      // Cambiar a "Este Mes"
-      await tester.tap(find.byKey(const Key('btn_this_month_filter')));
+      // Cambiar a "Este Mes" usando el menú vertical de Periodo
+      await tester.tap(find.byKey(const Key('history_period_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('period_option_thisMonth')));
       await tester.pumpAndSettle();
 
       // Ahora ambos tickets están presentes

@@ -310,12 +310,22 @@ class UserRepository {
     }
 
     final db = await _dbHelper.database;
+    final userMap = userToSave.toMap();
 
-    await db.insert(
+    final updated = await db.update(
       'usuarios',
-      userToSave.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      userMap,
+      where: 'id = ?',
+      whereArgs: [userToSave.id],
     );
+
+    if (updated == 0) {
+      await db.insert(
+        'usuarios',
+        userMap,
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+    }
   }
 
   /// Permite a un usuario cambiar su propia contraseña verificando obligatoriamente la anterior.

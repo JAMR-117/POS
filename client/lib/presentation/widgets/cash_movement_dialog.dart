@@ -165,14 +165,15 @@ class _CashMovementDialogState extends State<CashMovementDialog> {
           color: const Color(0xFF1F4E79),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
-                children: [
-                  Icon(Icons.swap_horiz, color: Colors.white),
-                  SizedBox(width: 8),
-                  Text('Movimiento de Efectivo', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
-                ],
+              const Icon(Icons.swap_horiz, color: Colors.white),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Movimiento de Efectivo',
+                  style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               IconButton(
                 icon: const Icon(Icons.close, color: Colors.white),
@@ -210,24 +211,31 @@ class _CashMovementDialogState extends State<CashMovementDialog> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          Icon(
-                            _tipoMovimiento == 'salida' ? Icons.account_balance_wallet : Icons.savings,
-                            size: 18,
-                            color: _tipoMovimiento == 'salida' ? Colors.orange.shade900 : Colors.green.shade900,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Efectivo disponible en caja:',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _tipoMovimiento == 'salida' ? Icons.account_balance_wallet : Icons.savings,
+                              size: 18,
                               color: _tipoMovimiento == 'salida' ? Colors.orange.shade900 : Colors.green.shade900,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                'Efectivo disponible en caja:',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: _tipoMovimiento == 'salida' ? Colors.orange.shade900 : Colors.green.shade900,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       _isLoadingSummary
                           ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                           : Text(

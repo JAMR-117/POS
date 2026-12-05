@@ -11,6 +11,7 @@ node_modules/
 build/
 .dart_tool/
 .gradle/
+tools/
 
 # Entornos y datos locales
 *.env

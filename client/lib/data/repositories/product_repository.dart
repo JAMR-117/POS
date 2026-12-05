@@ -20,16 +20,29 @@ class ProductRepository {
       final isoNow = DateTime.now().toUtc().toIso8601String();
       final eventType = isUpdate ? 'PRODUCTO_MODIFICADO' : 'PRODUCTO_CREADO';
 
-      // 1. Inserción o actualización en catálogo (Upsert)
-      await txn.insert(
+      // 1. Actualización segura sin borrar fila padre (evita FOREIGN KEY constraint failed 1811)
+      final baseMap = product.toMap();
+      final updatedRows = await txn.update(
         'productos',
         {
-          ...product.toMap(),
-          'created_at': isoNow,
+          ...baseMap,
           'updated_at': isoNow,
         },
-        conflictAlgorithm: ConflictAlgorithm.replace,
+        where: 'id = ?',
+        whereArgs: [product.id],
       );
+
+      if (updatedRows == 0) {
+        await txn.insert(
+          'productos',
+          {
+            ...baseMap,
+            'created_at': isoNow,
+            'updated_at': isoNow,
+          },
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+      }
 
       // 2. Empaquetado del Evento Outbox
       final outboxPayload = jsonEncode(product.toMap());
@@ -202,8 +215,10 @@ class ProductRepository {
     // Mapear productos existentes para reutilizar id si ya existen por código o SKU
     final existingRows = await db.query('productos', columns: ['id', 'codigo_barras', 'sku']);
     final Map<String, String> existingIdsByCode = {};
+    final Set<String> existingProductIds = {};
     for (final r in existingRows) {
       final id = r['id'] as String;
+      existingProductIds.add(id);
       final cb = r['codigo_barras'] as String?;
       final sku = r['sku'] as String?;
       if (cb != null && cb.isNotEmpty) existingIdsByCode[cb] = id;
@@ -253,37 +268,51 @@ class ProductRepository {
       final double stockMinVal = (row['stock_minimo'] as num?)?.toDouble() ?? 5.0;
       final int esGranelVal = (row['es_a_granel'] as int?) ?? (stockVal % 1 != 0 ? 1 : 0);
 
-      batch.insert(
-        'productos',
-        {
-          'id': id,
-          'codigo_barras': codigo,
-          'sku': sku,
-          'nombre': nombre,
-          'descripcion': desc,
-          'marca': row['marca']?.toString() ?? 'Genérica',
-          'codigo_equivalencia': row['codigo_equivalencia']?.toString(),
-          'ubicacion': row['ubicacion']?.toString(),
-          'precio_compra': (row['precio_compra'] as num?)?.toDouble() ?? 0.0,
-          'precio_venta': (row['precio_venta'] as num?)?.toDouble() ?? 0.0,
-          'precio_cerrajero': (row['precio_cerrajero'] as num?)?.toDouble(),
-          'precio_taller': (row['precio_taller'] as num?)?.toDouble(),
-          'porcentaje_impuesto': (row['porcentaje_impuesto'] as num?)?.toDouble() ?? 0.16,
-          'departamento': row['departamento']?.toString() ?? 'Residencial',
-          'departamentos_aplicables': row['departamentos_aplicables']?.toString() ?? 'Todos',
-          'stock_actual': stockVal,
-          'stock_minimo': stockMinVal,
-          'es_a_granel': esGranelVal,
-          'cantidad_mayoreo': (row['cantidad_mayoreo'] as num?)?.toDouble(),
-          'precio_mayoreo': (row['precio_mayoreo'] as num?)?.toDouble(),
-          'es_servicio': (row['es_servicio'] as int?) ?? 0,
-          'insumo_vinculado_id': row['insumo_vinculado_id']?.toString(),
-          'cantidad_insumo': (row['cantidad_insumo'] as num?)?.toDouble() ?? 1.0,
-          'created_at': isoNow,
-          'updated_at': isoNow,
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      final productData = <String, dynamic>{
+        'id': id,
+        'codigo_barras': codigo,
+        'sku': sku,
+        'nombre': nombre,
+        'descripcion': desc,
+        'marca': row['marca']?.toString() ?? 'Genérica',
+        'codigo_equivalencia': row['codigo_equivalencia']?.toString(),
+        'ubicacion': row['ubicacion']?.toString(),
+        'precio_compra': (row['precio_compra'] as num?)?.toDouble() ?? 0.0,
+        'precio_venta': (row['precio_venta'] as num?)?.toDouble() ?? 0.0,
+        'precio_cerrajero': (row['precio_cerrajero'] as num?)?.toDouble(),
+        'precio_taller': (row['precio_taller'] as num?)?.toDouble(),
+        'porcentaje_impuesto': (row['porcentaje_impuesto'] as num?)?.toDouble() ?? 0.16,
+        'departamento': row['departamento']?.toString() ?? 'Residencial',
+        'departamentos_aplicables': row['departamentos_aplicables']?.toString() ?? 'Todos',
+        'stock_actual': stockVal,
+        'stock_minimo': stockMinVal,
+        'es_a_granel': esGranelVal,
+        'cantidad_mayoreo': (row['cantidad_mayoreo'] as num?)?.toDouble(),
+        'precio_mayoreo': (row['precio_mayoreo'] as num?)?.toDouble(),
+        'es_servicio': (row['es_servicio'] as int?) ?? 0,
+        'insumo_vinculado_id': row['insumo_vinculado_id']?.toString(),
+        'cantidad_insumo': (row['cantidad_insumo'] as num?)?.toDouble() ?? 1.0,
+        'updated_at': isoNow,
+      };
+
+      if (existingProductIds.contains(id)) {
+        batch.update(
+          'productos',
+          productData,
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      } else {
+        batch.insert(
+          'productos',
+          {
+            ...productData,
+            'created_at': isoNow,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        existingProductIds.add(id);
+      }
       importedCount++;
     }
 

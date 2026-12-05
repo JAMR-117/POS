@@ -1,11 +1,6 @@
 import 'dart:async';
-
-
-
 import 'dart:convert';
-
-
-
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:sqflite/sqflite.dart';
 
 
@@ -375,8 +370,13 @@ class SaleRecord {
 
 
 class SalesRepository {
+  /// Notificador global para refrescar reactivamente vistas de historial/auditoría
+  /// cuando ocurren ventas, cancelaciones, devoluciones, movimientos de caja o abonos.
+  static final ValueNotifier<int> historyRevision = ValueNotifier<int>(0);
 
-
+  static void notifyHistoryChanged() {
+    historyRevision.value++;
+  }
 
   final DatabaseHelper _dbHelper;
 
@@ -537,49 +537,20 @@ class SalesRepository {
 
 
       // 2. Inserción de cada Partida y Descuento Atómico de Stock / Insumo Dinámico
-
-
-
       for (final item in sale.items) {
-
-
+        // Garantizar que el producto/servicio padre exista en `productos` para evitar
+        // SQLITE_CONSTRAINT_FOREIGNKEY (code 787) en servicios temporales (SRV-TEMP-...) o ART-COMUN.
+        await _ensureProductoExistsForSale(txn, item, isoNow);
 
         // Caso especial: Artículo Común no afecta inventario físico
-
-
-
         if (item.productoId == 'ART-COMUN') {
-
-
-
           await txn.insert(
-
-
-
             'detalles_venta',
-
-
-
             item.toMap(sale.ventaId),
-
-
-
             conflictAlgorithm: ConflictAlgorithm.abort,
-
-
-
           );
-
-
-
           processedItems.add(item);
-
-
-
           continue;
-
-
-
         }
 
 
@@ -661,164 +632,36 @@ class SalesRepository {
 
 
         // A. SERVICIO CON VINCULACIÓN DINÁMICA DE INSUMO EN CAJA (Dynamic Runtime BOM)
-
-
-
         if (item.hasDynamicInsumo) {
-
-
-
-          final String insumoId = item.insumoUtilizadoId!.trim();
-
-
-
+          final String rawInsumoRef = item.insumoUtilizadoId!.trim();
           final double cantidadConsumida = item.cantidadInsumoConsumida;
 
-
-
-
-
-
-
-          final insumoRows = await txn.query(
-
-
-
-            'productos',
-
-
-
-            columns: ['id', 'nombre', 'stock_actual', 'precio_compra', 'departamento'],
-
-
-
-            where: 'id = ?',
-
-
-
-            whereArgs: [insumoId],
-
-
-
-            limit: 1,
-
-
-
-          );
-
-
-
-
-
-
-
-          final double currentInsumoStock = insumoRows.isNotEmpty
-
-
-
-              ? ((insumoRows.first['stock_actual'] as num?)?.toDouble() ?? 0.0)
-
-
-
-              : 0.0;
-
-
-
-          final double costoUnitarioInsumo = insumoRows.isNotEmpty
-
-
-
-              ? ((insumoRows.first['precio_compra'] as num?)?.toDouble() ?? 0.0)
-
-
-
-              : 0.0;
-
-
-
-          final String insumoNombre = insumoRows.isNotEmpty
-
-
-
-              ? (insumoRows.first['nombre'] as String? ?? item.insumoUtilizadoNombre ?? insumoId)
-
-
-
-              : (item.insumoUtilizadoNombre ?? insumoId);
-
-
-
-          final String? insumoDepto = insumoRows.isNotEmpty
-
-
-
-              ? insumoRows.first['departamento'] as String?
-
-
-
-              : null;
-
-
-
-
-
-
+          final resolvedInsumo = await _resolveInsumoRow(txn, rawInsumoRef);
+          if (resolvedInsumo == null) {
+            throw Exception('Insumo físico utilizado ($rawInsumoRef) no encontrado en catálogo.');
+          }
+
+          final String insumoId = resolvedInsumo['id'] as String;
+          final double currentInsumoStock = (resolvedInsumo['stock_actual'] as num?)?.toDouble() ?? 0.0;
+          final double costoUnitarioInsumo = (resolvedInsumo['precio_compra'] as num?)?.toDouble() ?? 0.0;
+          final String insumoNombre = (resolvedInsumo['nombre'] as String?) ?? item.insumoUtilizadoNombre ?? insumoId;
+          final String? insumoDepto = resolvedInsumo['departamento'] as String?;
 
           // Costo real de la llave utilizada: costoUnitarioInsumo * cantidadInsumoConsumida.
-
-
-
-          // Se normaliza por item.cantidad para que costo_historico * cantidad en reportes
-
-
-
-          // sea exactamente igual a costoUnitarioInsumo * cantidadInsumoConsumida.
-
-
-
           final double costoTotalInsumo = costoUnitarioInsumo * cantidadConsumida;
-
-
-
           final double costoHistoricoEfectivo =
-
-
-
               item.cantidad > 0 ? (costoTotalInsumo / item.cantidad) : costoTotalInsumo;
 
-
-
-
-
-
-
-          final effectiveItem = item.copyWith(costoHistorico: costoHistoricoEfectivo);
-
-
-
-
-
-
-
-          await txn.insert(
-
-
-
-            'detalles_venta',
-
-
-
-            effectiveItem.toMap(sale.ventaId),
-
-
-
-            conflictAlgorithm: ConflictAlgorithm.abort,
-
-
-
+          final effectiveItem = item.copyWith(
+            insumoUtilizadoId: insumoId,
+            costoHistorico: costoHistoricoEfectivo,
           );
 
-
+          await txn.insert(
+            'detalles_venta',
+            effectiveItem.toMap(sale.ventaId),
+            conflictAlgorithm: ConflictAlgorithm.abort,
+          );
 
           processedItems.add(effectiveItem);
 
@@ -1661,17 +1504,9 @@ class SalesRepository {
 
 
         conflictAlgorithm: ConflictAlgorithm.abort,
-
-
-
       );
-
-
-
     });
-
-
-
+    SalesRepository.notifyHistoryChanged();
   }
 
 
@@ -3691,17 +3526,9 @@ class SalesRepository {
 
 
         conflictAlgorithm: ConflictAlgorithm.replace,
-
-
-
       );
-
-
-
     });
-
-
-
+    SalesRepository.notifyHistoryChanged();
   }
 
 
@@ -4895,21 +4722,88 @@ class SalesRepository {
 
 
         }
-
-
-
       }
-
-
-
     });
-
-
-
+    SalesRepository.notifyHistoryChanged();
   }
 
+  /// Garantiza que el `producto_id` exista en la tabla `productos` antes de insertar
+  /// en `detalles_venta` (evita SQLITE_CONSTRAINT_FOREIGNKEY code 787 en servicios
+  /// temporales `SRV-TEMP-...` o en `ART-COMUN` cuando se opera offline/local).
+  Future<void> _ensureProductoExistsForSale(
+    Transaction txn,
+    SaleDetailItem item,
+    String isoNow,
+  ) async {
+    final existing = await txn.query(
+      'productos',
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [item.productoId],
+      limit: 1,
+    );
+    if (existing.isNotEmpty) return;
 
+    final bool isArtComun = item.productoId == 'ART-COMUN';
+    final bool isTempService = item.productoId.startsWith('SRV-TEMP-') || item.hasDynamicInsumo;
+    final String resolvedName = item.nombre.trim().isNotEmpty
+        ? item.nombre.trim()
+        : (isArtComun ? 'Artículo Común' : 'Servicio Temporal');
+    final String resolvedDesc = item.descripcion.trim().isNotEmpty
+        ? item.descripcion.trim()
+        : resolvedName;
 
+    await txn.insert(
+      'productos',
+      {
+        'id': item.productoId,
+        'codigo_barras': null,
+        'sku': null,
+        'nombre': resolvedName,
+        'descripcion': resolvedDesc,
+        'marca': isTempService ? 'Taller' : 'Genérica',
+        'departamento': isTempService ? 'Servicios' : 'General',
+        'departamentos_aplicables': 'Todos',
+        'precio_compra': 0.0,
+        'precio_venta': item.precioHistorico,
+        'stock_actual': 0.0,
+        'stock_minimo': 0.0,
+        'es_a_granel': 0,
+        'es_servicio': (isArtComun || isTempService) ? 1 : 0,
+        'insumo_vinculado_id': null,
+        'cantidad_insumo': 1.0,
+        'created_at': isoNow,
+        'updated_at': isoNow,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
+  /// Resuelve un insumo físico por `id`, o por `sku`, `codigo_barras` o `codigo_equivalencia` (molde)
+  /// cuando el flujo recibe una clave corta (ej. 'R1') en lugar del UUID interno de `productos.id`.
+  Future<Map<String, dynamic>?> _resolveInsumoRow(
+    Transaction txn,
+    String rawRef,
+  ) async {
+    final byId = await txn.query(
+      'productos',
+      columns: ['id', 'nombre', 'stock_actual', 'precio_compra', 'departamento'],
+      where: 'id = ?',
+      whereArgs: [rawRef],
+      limit: 1,
+    );
+    if (byId.isNotEmpty) return byId.first;
+
+    final byCode = await txn.query(
+      'productos',
+      columns: ['id', 'nombre', 'stock_actual', 'precio_compra', 'departamento'],
+      where: 'sku = ? OR codigo_barras = ? OR UPPER(codigo_equivalencia) = UPPER(?)',
+      whereArgs: [rawRef, rawRef, rawRef],
+      limit: 1,
+    );
+    if (byCode.isNotEmpty) return byCode.first;
+    return null;
+  }
 }
 
 

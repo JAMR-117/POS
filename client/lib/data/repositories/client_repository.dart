@@ -3,6 +3,7 @@ import 'dart:math';
 import '../local/database_helper.dart';
 import '../local/models.dart';
 import 'package:sqflite/sqflite.dart';
+import 'sales_repository.dart';
 
 typedef ClientModel = Cliente;
 
@@ -44,19 +45,29 @@ class ClientRepository {
     }
   }
 
-  /// Guardar o actualizar cliente completo con campos CFDI / Fiscales
+  /// Guardar o actualizar cliente completo con campos CFDI / Fiscales (sin DELETE implícito)
   Future<void> saveClient(Cliente client) async {
     final db = await _dbHelper.database;
     final isoNow = DateTime.now().toUtc().toIso8601String();
+    final clientMap = client.toMap();
 
-    await db.insert(
+    final updated = await db.update(
       'clientes',
-      {
-        ...client.toMap(),
-        'created_at': isoNow,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      clientMap,
+      where: 'id = ?',
+      whereArgs: [client.id],
     );
+
+    if (updated == 0) {
+      await db.insert(
+        'clientes',
+        {
+          ...clientMap,
+          'created_at': isoNow,
+        },
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+    }
   }
 
   /// Eliminación lógica de cliente
@@ -285,5 +296,6 @@ class ClientRepository {
         'created_at': isoNow,
       });
     });
+    SalesRepository.notifyHistoryChanged();
   }
 }

@@ -52,11 +52,12 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
   bool _isProcessing = false;
   bool _isLoadingSummary = true;
   String? _errorMessage;
+  List<ShiftRecord> _closedShifts = [];
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _cashCountedController.addListener(() {
       if (mounted) setState(() {});
     });
@@ -71,6 +72,12 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
 
     try {
       await widget.shiftController.loadShiftSummary();
+      try {
+        final recent = await widget.shiftController.getRecentClosedShifts(limit: 20);
+        _closedShifts = recent;
+      } catch (_) {
+        _closedShifts = [];
+      }
     } catch (e) {
       debugPrint('[SHIFT_CUT_DIALOG] Error al cargar resumen de caja: $e');
       if (mounted) {
@@ -111,16 +118,12 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
       return;
     }
 
-    final cfg = BusinessConfig.current;
+    final cfg = await BusinessConfig.ensureLoaded();
     final now = DateTime.now();
 
-    final ticketData = TicketPrintData(
-      negocioNombre: cfg.negocioNombre.isNotEmpty ? cfg.negocioNombre : 'CARprog',
-      negocioLeyenda: cfg.negocioLeyenda,
-      rfc: cfg.negocioRfc,
-      direccion: cfg.negocioDireccion,
-      telefono: cfg.negocioTelefono,
-      mensajeSuperior: '*** ARQUEO DE CAJA EN VIVO (CORTE X) ***',
+    final ticketData = TicketPrintData.fromBusinessConfig(
+      config: cfg,
+      mensajeSuperiorOverride: '*** ARQUEO DE CAJA EN VIVO (CORTE X) ***',
       folio: 'CORTE-X-${now.millisecondsSinceEpoch.toString().safeSub(6)}',
       fecha: now,
       cajero: widget.shiftController.currentShift?.usuarioId ?? 'Caja 1',
@@ -167,19 +170,14 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
         PaymentMethodBreakdown(metodo: 'Efectivo en Cajón', monto: summary.totalEfectivoEsperado),
       ],
       cambio: 0.0,
-      piePagina: 'Reporte interno para control de valores en caja.',
-      garantia: 'Fondo Inicial: \$${summary.montoInicial.toStringAsFixed(2)} | Entradas: \$${summary.entradasEfectivo.toStringAsFixed(2)} | Retiros: \$${summary.salidasEfectivo.toStringAsFixed(2)}',
-      mostrarCodigoBarras: false,
+      piePaginaOverride: 'Reporte interno para control de valores en caja.',
+      garantiaOverride: 'Fondo Inicial: \$${summary.montoInicial.toStringAsFixed(2)} | Entradas: \$${summary.entradasEfectivo.toStringAsFixed(2)} | Retiros: \$${summary.salidasEfectivo.toStringAsFixed(2)}',
+      mostrarCodigoBarrasOverride: false,
     );
 
     final res = await widget.printerService!.printSaleTicketAsync(ticketData);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res.message),
-          backgroundColor: res.success ? const Color(0xFF2E7D32) : Colors.orange.shade800,
-        ),
-      );
+      PrinterService.showPrintResultFeedback(context, res);
     }
   }
 
@@ -422,6 +420,10 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                                       icon: Icon(Icons.lock_clock, size: 18),
                                       text: 'Corte Z (Cierre Definitivo de Turno)',
                                     ),
+                                    Tab(
+                                      icon: Icon(Icons.history, size: 18),
+                                      text: 'Historial de Cortes',
+                                    ),
                                   ],
                                 ),
                               ),
@@ -433,6 +435,7 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                                   children: [
                                     _buildCorteXTab(summary),
                                     _buildCorteZTab(summary),
+                                    _buildShiftHistoryTab(),
                                   ],
                                 ),
                               ),
@@ -443,6 +446,117 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildShiftHistoryTab() {
+    if (_closedShifts.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24.0),
+          child: Text(
+            'Aún no hay cortes cerrados registrados en este equipo.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.black54, fontSize: 13),
+          ),
+        ),
+      );
+    }
+
+    String fmtDate(DateTime dt) {
+      final l = dt.toLocal();
+      final dd = l.day.toString().padLeft(2, '0');
+      final mm = l.month.toString().padLeft(2, '0');
+      final hh = l.hour.toString().padLeft(2, '0');
+      final mi = l.minute.toString().padLeft(2, '0');
+      return '$dd/$mm/${l.year} $hh:$mi';
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.all(16),
+      itemCount: _closedShifts.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final s = _closedShifts[index];
+        final totalVentas = s.montoVentasEfectivo + s.montoVentasTarjeta + s.montoVentasOtros;
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.grey.shade300),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.receipt_long, size: 16, color: Color(0xFF1F4E79)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Corte ${s.tipoCorte} • ${s.usuarioId}',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1F4E79)),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (s.cierreAutomatico)
+                    Container(
+                      key: Key('auto_close_badge_${s.id}'),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8EAF6),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFF3F51B5).withValues(alpha: 0.45)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.auto_mode, size: 12, color: Color(0xFF283593)),
+                          SizedBox(width: 4),
+                          Text(
+                            'Automático',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF283593),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Apertura: ${fmtDate(s.fechaApertura)}'
+                '${s.fechaCierre != null ? '  |  Cierre: ${fmtDate(s.fechaCierre!)}' : ''}',
+                style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Ventas: \$${totalVentas.toStringAsFixed(2)}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    'Discrepancia: \$${s.discrepancia.toStringAsFixed(2)}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: s.discrepancia == 0 ? const Color(0xFF2E7D32) : const Color(0xFFC62828),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

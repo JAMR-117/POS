@@ -1513,6 +1513,7 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
               const SizedBox(height: 8),
               DropdownButtonFormField<String>(
                 key: const Key('custom_service_department_dropdown'),
+                isExpanded: true,
                 initialValue: _availableDepartments.contains(_customServiceDepartment)
                     ? _customServiceDepartment
                     : (_availableDepartments.isNotEmpty ? _availableDepartments.first : null),
@@ -1524,7 +1525,10 @@ class _ProductOrServiceActionDialogState extends State<ProductOrServiceActionDia
                   prefixIcon: Icon(Icons.category_outlined, size: 20),
                 ),
                 items: _availableDepartments.map((d) {
-                  return DropdownMenuItem<String>(value: d, child: Text(d, style: const TextStyle(fontSize: 13)));
+                  return DropdownMenuItem<String>(
+                    value: d,
+                    child: Text(d, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis, maxLines: 1),
+                  );
                 }).toList(),
                 onChanged: (val) {
                   if (val != null) setState(() => _customServiceDepartment = val);

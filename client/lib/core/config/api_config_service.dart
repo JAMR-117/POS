@@ -15,6 +15,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 ///    - Si se está en localhost/127.0.0.1 (desarrollo local), usa http://127.0.0.1:8080.
 class ApiConfigService extends ChangeNotifier {
   static const String prefKeyOverride = 'pos_api_base_url_override';
+  static const String prefKeyOfflineOnly = 'pos_offline_only_mode';
   static const String compileTimeBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
 
   static final ApiConfigService instance = ApiConfigService._internal();
@@ -22,6 +23,7 @@ class ApiConfigService extends ChangeNotifier {
   ApiConfigService._internal();
 
   String? _customOverride;
+  bool _offlineOnlyMode = false;
   bool _initialized = false;
 
   /// Retorna si el servicio ya cargó las preferencias guardadas
@@ -29,6 +31,9 @@ class ApiConfigService extends ChangeNotifier {
 
   /// Retorna el override manual si existe
   String? get customOverride => _customOverride;
+
+  /// Indica si la app opera en modo 100% local sin servidor ni sincronización (ahorro de batería)
+  bool get offlineOnlyMode => _offlineOnlyMode;
 
   /// Indica si la URL actual proviene de un override manual
   bool get hasCustomOverride => _customOverride != null && _customOverride!.trim().isNotEmpty;
@@ -42,12 +47,25 @@ class ApiConfigService extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       _customOverride = prefs.getString(prefKeyOverride);
+      _offlineOnlyMode = prefs.getBool(prefKeyOfflineOnly) ?? false;
       _initialized = true;
       notifyListeners();
     } catch (e) {
-      debugPrint('[ApiConfigService] Error cargando preferencias de URL: $e');
+      debugPrint('[ApiConfigService] Error cargando preferencias de URL y modo offline: $e');
       _initialized = true;
     }
+  }
+
+  /// Activa o desactiva el modo "Solo Local (Sin Servidor)" para ahorrar batería y tráfico
+  Future<void> setOfflineOnlyMode(bool enabled) async {
+    _offlineOnlyMode = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(prefKeyOfflineOnly, enabled);
+    } catch (e) {
+      debugPrint('[ApiConfigService] Error persistiendo offlineOnlyMode: $e');
+    }
+    notifyListeners();
   }
 
   /// Retorna la URL base activa garantizada sin barra final

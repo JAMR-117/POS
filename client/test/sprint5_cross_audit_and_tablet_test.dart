@@ -504,9 +504,8 @@ void main() {
         await pumpMultipleFrames(tester);
 
         expect(tester.takeException(), isNull, reason: 'Overflow en SalesHistoryScreen en $name');
-        expect(find.byKey(const Key('dropdown_month_filter')), findsOneWidget);
-        expect(find.byKey(const Key('dropdown_year_filter')), findsOneWidget);
-        expect(find.byKey(const Key('btn_today_filter')), findsOneWidget);
+        expect(find.byKey(const Key('history_period_filter_button')), findsOneWidget);
+        expect(find.byKey(const Key('history_status_filter_button')), findsOneWidget);
       });
     }
   });

@@ -863,7 +863,8 @@ void _recalculateApplicablePrices() {
         notasTicket: notasTicket,
       );
 
-      await _salesRepository.processSaleTransaction(request);
+      await _salesRepository.processSaleTransaction(request);
+      SalesRepository.notifyHistoryChanged();
 
       _items.clear();
       _clearError();

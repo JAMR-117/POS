@@ -117,10 +117,11 @@ type ShiftTotalsDTO struct {
 
 // ShiftCutPayload mapea el evento 'CORTE_CAJA_REGISTRADO'
 type ShiftCutPayload struct {
-	CorteCajaID string         `json:"corte_caja_id"`
-	TipoCorte   string         `json:"tipo_corte"`
-	Totales     ShiftTotalsDTO `json:"totales"`
-	FechaCierre time.Time      `json:"fecha_cierre"`
+	CorteCajaID      string         `json:"corte_caja_id"`
+	TipoCorte        string         `json:"tipo_corte"`
+	Totales          ShiftTotalsDTO `json:"totales"`
+	FechaCierre      time.Time      `json:"fecha_cierre"`
+	CierreAutomatico bool           `json:"cierre_automatico,omitempty"`
 }
 
 // CreditPaymentPayload mapea el evento 'ABONO_REGISTRADO'

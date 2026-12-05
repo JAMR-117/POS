@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/config/api_config_service.dart';
+import '../../core/utils/responsive_layout.dart';
+import '../local/business_config.dart';
 import 'esc_pos_ticket_builder.dart';
 import '../local/models.dart';
 
@@ -161,12 +163,19 @@ class PrinterService {
     TicketPrintData ticketData, {
     bool openCashDrawer = false,
   }) async {
+    // Sincronizar siempre el ancho de papel con la Fuente Única de Verdad (BusinessConfig)
+    final PaperSize activePaperSize =
+        BusinessConfig.current.ticketAnchoPapel == '58mm' ? PaperSize.mm58 : PaperSize.mm80;
+    if (_builder.paperSize != activePaperSize) {
+      _builder = EscPosTicketBuilder(paperSize: activePaperSize);
+    }
+
     final plainText = _builder.buildPlainText(ticketData);
 
     if (_config.type == PrinterConnectionType.disabled) {
       return PrintResult(
         success: false,
-        message: 'Impresora deshabilitada en Configuración.',
+        message: 'Impresora deshabilitada',
         plainTextTicket: plainText,
       );
     }
@@ -174,7 +183,7 @@ class PrinterService {
     if (_config.type == PrinterConnectionType.systemDialog) {
       return PrintResult(
         success: true,
-        message: 'Vista previa generada para impresión por diálogo.',
+        message: 'Vista previa lista',
         plainTextTicket: plainText,
       );
     }
@@ -206,22 +215,22 @@ class PrinterService {
             : '${_config.address}:${_config.port}';
         return PrintResult(
           success: true,
-          message: 'Ticket enviado con éxito a $target.',
+          message: 'Ticket enviado a $target',
           plainTextTicket: plainText,
         );
       } else {
         final errBody = jsonDecode(resp.body);
-        final msg = errBody['message'] ?? 'Falla de comunicación con el puente de impresión.';
+        final msg = errBody['message'] ?? 'Impresora desconectada';
         return PrintResult(
           success: false,
-          message: 'Error al imprimir: $msg',
+          message: 'Impresora desconectada ($msg)',
           plainTextTicket: plainText,
         );
       }
     } catch (e) {
       return PrintResult(
         success: false,
-        message: 'Servidor de impresión local (Go) inalcanzable. Verifique que iniciar_servidor.bat esté activo.',
+        message: 'Impresora desconectada',
         plainTextTicket: plainText,
       );
     }
@@ -255,13 +264,14 @@ class PrinterService {
     return {'success': false, 'printers': <String>[], 'serial_ports': <String>[]};
   }
 
-  /// Imprime una página de prueba con formato y corte de papel
+  /// Imprime una página de prueba con los datos reales configurados del negocio
   Future<PrintResult> printTestPage() async {
-    final testData = TicketPrintData(
-      negocioNombre: 'PRUEBA DE IMPRESORA TÉRMICA',
-      rfc: 'XAXX010101000',
-      direccion: 'Terminal POS Cerrajería',
-      telefono: '555-0100',
+    final cfg = await BusinessConfig.ensureLoaded();
+    final testData = TicketPrintData.fromBusinessConfig(
+      config: cfg,
+      mensajeSuperiorOverride: cfg.ticketHeader.isNotEmpty
+          ? cfg.ticketHeader
+          : 'PRUEBA DE IMPRESORA TÉRMICA',
       folio: 'TEST-${DateTime.now().millisecondsSinceEpoch % 10000}',
       fecha: DateTime.now(),
       cajero: 'Administrador',
@@ -270,8 +280,8 @@ class PrinterService {
         SaleDetailItem(
           id: 'test-1',
           productoId: 'LLV-TEST',
-          nombre: 'Prueba Llave Térmica 80mm',
-          descripcion: 'Llave estándar de prueba',
+          nombre: 'Prueba Llave Térmica ${cfg.ticketAnchoPapel}',
+          descripcion: 'Artículo de verificación de formato',
           cantidad: 1.0,
           precioHistorico: 25.0,
           costoHistorico: 10.0,
@@ -284,63 +294,191 @@ class PrinterService {
       total: 25.0,
       pagos: [PaymentMethodBreakdown(metodo: 'Prueba', monto: 25.0)],
       cambio: 0.0,
-      piePagina: '¡Configuración de Impresión Validada Exitosamente!',
     );
 
     return await printSaleTicketAsync(testData, openCashDrawer: false);
   }
 
-  /// Abre un modal emergente mostrando la vista previa térmica del ticket con opción de imprimir
+  /// Muestra una notificación sutil y discreta del resultado de impresión sin banners intrusivos
+  static void showPrintResultFeedback(
+    BuildContext context,
+    PrintResult res, {
+    VoidCallback? onRetry,
+  }) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+
+    messenger.hideCurrentSnackBar();
+    if (res.success) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.print_rounded, color: Colors.white, size: 16),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  res.message,
+                  style: const TextStyle(fontSize: 13),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: const Color(0xFF2E7D32),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+      return;
+    }
+
+    final shortMsg = res.message.toLowerCase().contains('desconect') ||
+            res.message.toLowerCase().contains('inalcanzable')
+        ? 'Impresora desconectada'
+        : res.message;
+
+    messenger.showSnackBar(
+      SnackBar(
+        content: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.print_disabled_outlined, color: Colors.white70, size: 16),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                shortMsg,
+                style: const TextStyle(fontSize: 13, color: Colors.white),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+        backgroundColor: const Color(0xFF37474F),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        action: res.plainTextTicket != null
+            ? SnackBarAction(
+                label: 'Ver ticket',
+                textColor: const Color(0xFF81D4FA),
+                onPressed: () {
+                  showThermalPreviewDialog(
+                    context,
+                    res.plainTextTicket!,
+                    onPrintDirect: onRetry,
+                  );
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
+  /// Abre un modal emergente mostrando la vista previa térmica del ticket con opción de imprimir.
+  /// Adaptativo a pantallas chicas (vertical/horizontal) sin romper columnas monoespaciadas.
   static void showThermalPreviewDialog(BuildContext context, String plainText, {VoidCallback? onPrintDirect}) {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.receipt_long, color: Color(0xFF1F4E79)),
-            SizedBox(width: 8),
-            Text('Vista Previa de Ticket Térmico', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          ],
-        ),
-        content: SizedBox(
-          width: 380,
-          child: Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFFDE7),
-              borderRadius: BorderRadius.circular(4),
-              border: Border.all(color: Colors.amber.shade300),
+      builder: (ctx) {
+        final isCompact = ResponsiveLayout.isCompactScreen(ctx);
+        final mediaSize = MediaQuery.sizeOf(ctx);
+        final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
+        final availableHeight = (mediaSize.height - bottomInset).clamp(240.0, 900.0);
+
+        return AlertDialog(
+          insetPadding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 12 : 24,
+            vertical: isCompact ? 12 : 24,
+          ),
+          titlePadding: EdgeInsets.fromLTRB(isCompact ? 14 : 20, isCompact ? 12 : 18, isCompact ? 8 : 16, 8),
+          contentPadding: EdgeInsets.fromLTRB(isCompact ? 12 : 20, 4, isCompact ? 12 : 20, 12),
+          actionsPadding: EdgeInsets.fromLTRB(12, 0, 12, isCompact ? 10 : 14),
+          title: Row(
+            children: [
+              Icon(Icons.receipt_long, color: const Color(0xFF1F4E79), size: isCompact ? 20 : 24),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Vista Previa de Ticket Térmico',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: isCompact ? 14 : 16,
+                      fontWeight: FontWeight.bold,
+                      color: const Color(0xFF1F4E79),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close, size: 20),
+                tooltip: 'Cerrar',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ],
+          ),
+          content: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: isCompact ? (mediaSize.width - 48).clamp(260.0, 440.0) : 420.0,
+              maxHeight: availableHeight * (isCompact ? 0.68 : 0.74),
             ),
-            child: SingleChildScrollView(
-              child: Text(
-                plainText,
-                style: const TextStyle(
-                  fontFamily: 'Courier',
-                  fontSize: 12,
-                  height: 1.25,
-                  color: Colors.black87,
+            child: SizedBox(
+              width: isCompact ? (mediaSize.width - 48).clamp(260.0, 440.0) : 420.0,
+              child: Container(
+                padding: EdgeInsets.all(isCompact ? 8 : 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFDE7),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: Colors.amber.shade300),
+                ),
+                child: SingleChildScrollView(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topCenter,
+                    child: Text(
+                      plainText,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontFamily: 'Courier',
+                        fontFamilyFallback: const ['monospace'],
+                        fontSize: isCompact ? 11.5 : 12.0,
+                        height: 1.3,
+                        color: Colors.black87,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cerrar'),
-          ),
-          if (onPrintDirect != null)
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1F4E79)),
-              icon: const Icon(Icons.print, size: 16, color: Colors.white),
-              label: const Text('Reintentar Impresión', style: TextStyle(color: Colors.white)),
-              onPressed: () {
-                Navigator.pop(ctx);
-                onPrintDirect();
-              },
-            ),
-        ],
-      ),
+          actions: [
+            if (!isCompact)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cerrar'),
+              ),
+            if (onPrintDirect != null)
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1F4E79)),
+                icon: const Icon(Icons.print, size: 16, color: Colors.white),
+                label: Text(
+                  isCompact ? 'Reintentar' : 'Reintentar Impresión',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  onPrintDirect();
+                },
+              ),
+          ],
+        );
+      },
     );
   }
 }

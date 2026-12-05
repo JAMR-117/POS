@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../../data/local/business_config.dart';
 import '../../data/local/models.dart';
 import '../../data/repositories/client_repository.dart';
@@ -583,7 +584,10 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
               ),
               onPressed: _isProcessing ? null : () => Navigator.of(context).pop(),
-              child: const Text('CANCELAR [ESC]', style: TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(
+                context.buttonLabel(desktop: 'CANCELAR [ESC]', compact: 'CANCELAR'),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
@@ -600,7 +604,10 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
                       height: 16,
                       child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                     )
-                  : const Text('COBRAR [ENTER]', style: TextStyle(fontWeight: FontWeight.bold)),
+                  : Text(
+                      context.buttonLabel(desktop: 'COBRAR [ENTER]', compact: 'COBRAR'),
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
             ),
           ],
         ),

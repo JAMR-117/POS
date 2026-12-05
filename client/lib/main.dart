@@ -8,6 +8,7 @@ import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
 // Repositorios y Servicios Locales
 import 'data/local/database_helper.dart';
+import 'data/local/business_config.dart';
 import 'data/repositories/sales_repository.dart';
 import 'data/repositories/shift_repository.dart';
 import 'data/sync/sync_api_client.dart';
@@ -34,9 +35,10 @@ void main() async {
     databaseFactory = databaseFactoryFfiWeb;
   }
 
-  // 2. Inicialización de la base de datos local y configuración de API
+  // 2. Inicialización de la base de datos local, configuración del negocio y API
   final dbHelper = DatabaseHelper.instance;
   await dbHelper.database;
+  await BusinessConfig.load(dbHelper: dbHelper);
   await ApiConfigService.instance.init();
   final apiConfig = ApiConfigService.instance;
 

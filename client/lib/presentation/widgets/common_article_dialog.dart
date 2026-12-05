@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../controllers/cart_controller.dart';
 
 class CommonArticleDialog extends StatefulWidget {
@@ -85,7 +86,7 @@ class _CommonArticleDialogState extends State<CommonArticleDialog> {
         ElevatedButton(
           style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1F4E79), foregroundColor: Colors.white),
           onPressed: _submit,
-          child: const Text('AGREGAR [ENTER]'),
+          child: Text(context.buttonLabel(desktop: 'AGREGAR [ENTER]', compact: 'AGREGAR')),
         ),
       ],
     );

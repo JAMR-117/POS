@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import '../../core/string_utils.dart';
+import '../local/business_config.dart';
 import '../local/models.dart';
 
 enum PaperSize {
@@ -80,6 +81,71 @@ class TicketPrintData {
     this.mostrarTotalLetra = true,
     this.mostrarCodigoBarras = true,
   });
+
+  /// Fábrica centralizada que garantiza que Ticket Térmico y Cotización lean
+  /// exactamente la misma Fuente Única de Verdad ([BusinessConfig]).
+  factory TicketPrintData.fromBusinessConfig({
+    BusinessConfig? config,
+    String? fallbackNegocioNombre,
+    String? mensajeSuperiorOverride,
+    String? piePaginaOverride,
+    String? garantiaOverride,
+    bool? mostrarCodigoBarrasOverride,
+    required String folio,
+    required DateTime fecha,
+    required String cajero,
+    required String turnoId,
+    String clienteNombre = 'Público en General',
+    required List<SaleDetailItem> items,
+    required double subtotal,
+    double descuentoTotal = 0.0,
+    required double total,
+    double ajusteRedondeo = 0.0,
+    required List<PaymentMethodBreakdown> pagos,
+    required double cambio,
+    String? notasTicket,
+  }) {
+    final cfg = config ?? BusinessConfig.current;
+    final resolvedNombre = cfg.negocioNombre.trim().isNotEmpty
+        ? cfg.negocioNombre.trim()
+        : (fallbackNegocioNombre != null && fallbackNegocioNombre.trim().isNotEmpty
+            ? fallbackNegocioNombre.trim()
+            : 'CARprog');
+
+    return TicketPrintData(
+      negocioNombre: resolvedNombre,
+      negocioLeyenda: cfg.negocioLeyenda,
+      rfc: cfg.negocioRfc,
+      direccion: cfg.negocioDireccion,
+      telefono: cfg.negocioTelefono,
+      mensajeSuperior: mensajeSuperiorOverride ?? cfg.ticketHeader,
+      folio: folio,
+      fecha: fecha,
+      cajero: cajero,
+      turnoId: turnoId,
+      clienteNombre: clienteNombre,
+      items: items,
+      subtotal: subtotal,
+      descuentoTotal: descuentoTotal,
+      total: total,
+      ajusteRedondeo: ajusteRedondeo,
+      pagos: pagos,
+      cambio: cambio,
+      piePagina: piePaginaOverride ?? cfg.ticketFooter,
+      garantia: garantiaOverride ?? cfg.ticketGarantia,
+      notasTicket: notasTicket,
+      fontFamily: cfg.ticketFontFamily,
+      mostrarLogo: cfg.ticketMostrarLogo,
+      mostrarNombre: cfg.ticketMostrarNombre,
+      mostrarContacto: cfg.ticketMostrarContacto,
+      mostrarFolioFecha: cfg.ticketMostrarFolioFecha,
+      mostrarCajero: cfg.ticketMostrarCajero,
+      mostrarCliente: cfg.ticketMostrarCliente,
+      mostrarDescuentosRedondeo: cfg.ticketMostrarDescuentosRedondeo,
+      mostrarTotalLetra: cfg.ticketMostrarTotalLetra,
+      mostrarCodigoBarras: mostrarCodigoBarrasOverride ?? cfg.ticketMostrarCodigoBarras,
+    );
+  }
 }
 
 /// Generador binario nativo de secuencias ESC/POS y previsualización térmica
@@ -201,19 +267,27 @@ class EscPosTicketBuilder {
 
     _writeDivider('-');
 
-    // 5. Detalle de Artículos
+    // 5. Detalle de Artículos (Clave/SKU + Descripción + Cantidad x P.U. + Total)
     for (final item in data.items) {
       final bool isGranel = (item.cantidad % 1 != 0);
       final String qtyStr = item.cantidad.toStringAsFixed(isGranel ? 3 : 0);
-      final String lineLeft = '$qtyStr x \$${item.precioHistorico.toStringAsFixed(2)}  ${item.descripcion}';
+      final String rawSku = (item.sku != null && item.sku!.trim().isNotEmpty)
+          ? item.sku!.trim()
+          : (item.productoId.isNotEmpty &&
+                  item.productoId != 'ART-COMUN' &&
+                  !item.productoId.startsWith('SRV-TEMP-')
+              ? item.productoId
+              : '');
+      final String skuPrefix = rawSku.isNotEmpty ? '[$rawSku] ' : '';
+      final String itemLabel = item.nombre.trim().isNotEmpty ? item.nombre.trim() : item.descripcion.trim();
       final String lineTotal = '\$${item.totalLinea.toStringAsFixed(2)}';
 
-      if (lineLeft.length + lineTotal.length + 1 <= paperSize.maxChars) {
-        _writeText('${_formatTwoColumns(lineLeft, lineTotal, paperSize.maxChars)}\n');
-      } else {
-        _writeText('$qtyStr x ${item.descripcion}\n');
-        _writeText('${_formatTwoColumns('  P.U. \$${item.precioHistorico.toStringAsFixed(2)}', lineTotal, paperSize.maxChars)}\n');
+      for (final wrappedLine in wrapText('$skuPrefix$itemLabel', paperSize.maxChars)) {
+        _writeText('$wrappedLine\n');
       }
+      _writeText(
+        '${_formatTwoColumns('  $qtyStr x \$${item.precioHistorico.toStringAsFixed(2)}', lineTotal, paperSize.maxChars)}\n',
+      );
 
       if (data.mostrarDescuentosRedondeo && item.descuentoLinea > 0) {
         _writeText('${_formatTwoColumns('  (Desc.)', '-\$${item.descuentoLinea.toStringAsFixed(2)}', paperSize.maxChars)}\n');
@@ -381,11 +455,13 @@ class EscPosTicketBuilder {
             : 0.0);
 
     void addCentered(String text) {
-      if (text.length >= width) {
-        sb.writeln(text);
-      } else {
-        final pad = (width - text.length) ~/ 2;
-        sb.writeln('${' ' * pad}$text');
+      for (final line in wrapText(text, width)) {
+        if (line.length >= width) {
+          sb.writeln(line);
+        } else {
+          final pad = (width - line.length) ~/ 2;
+          sb.writeln('${' ' * pad}$line');
+        }
       }
     }
 
@@ -423,9 +499,28 @@ class EscPosTicketBuilder {
     sb.writeln('-' * width);
 
     for (final item in data.items) {
-      final int maxNameLen = width > 14 ? width - 14 : width;
-      final name = item.nombre.safePrefix(maxNameLen);
-      sb.writeln(_formatTwoColumns('${item.cantidad}x $name', '\$${item.totalLinea.toStringAsFixed(2)}', width));
+      final bool isGranel = (item.cantidad % 1 != 0);
+      final String qtyStr = item.cantidad.toStringAsFixed(isGranel ? 3 : 0);
+      final String rawSku = (item.sku != null && item.sku!.trim().isNotEmpty)
+          ? item.sku!.trim()
+          : (item.productoId.isNotEmpty &&
+                  item.productoId != 'ART-COMUN' &&
+                  !item.productoId.startsWith('SRV-TEMP-')
+              ? item.productoId
+              : '');
+      final String skuPrefix = rawSku.isNotEmpty ? '[$rawSku] ' : '';
+      final String itemLabel = item.nombre.trim().isNotEmpty ? item.nombre.trim() : item.descripcion.trim();
+
+      for (final wrappedLine in wrapText('$skuPrefix$itemLabel', width)) {
+        sb.writeln(wrappedLine);
+      }
+      sb.writeln(
+        _formatTwoColumns(
+          '  $qtyStr x \$${item.precioHistorico.toStringAsFixed(2)}',
+          '\$${item.totalLinea.toStringAsFixed(2)}',
+          width,
+        ),
+      );
       if (item.etiquetaPrecio.isNotEmpty && item.etiquetaPrecio != 'Público') {
         sb.writeln('  [Nivel: ${item.etiquetaPrecio}]');
       }
@@ -445,7 +540,9 @@ class EscPosTicketBuilder {
     }
     sb.writeln(_formatTwoColumns('TOTAL A PAGAR:', '\$${effectiveTotal.toStringAsFixed(2)}', width));
     if (data.mostrarTotalLetra) {
-      sb.writeln('(${numeroALetras(effectiveTotal)})');
+      for (final line in wrapText('(${numeroALetras(effectiveTotal)})', width)) {
+        sb.writeln(line);
+      }
     }
     sb.writeln('=' * width);
 

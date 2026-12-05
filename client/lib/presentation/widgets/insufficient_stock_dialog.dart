@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/utils/responsive_layout.dart';
 
 enum InsufficientStockDecision {
   adjustToLimit,
@@ -119,7 +120,8 @@ class InsufficientStockDialog extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Existencia actual en sistema:', style: TextStyle(fontSize: 13)),
+                        const Expanded(child: Text('Existencia actual:', style: TextStyle(fontSize: 13))),
+                        const SizedBox(width: 8),
                         Text(
                           '${_fmt(currentStock)} pzs',
                           style: TextStyle(
@@ -134,7 +136,8 @@ class InsufficientStockDialog extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Cantidad solicitada:', style: TextStyle(fontSize: 13)),
+                        const Expanded(child: Text('Cantidad solicitada:', style: TextStyle(fontSize: 13))),
+                        const SizedBox(width: 8),
                         Text(
                           '${_fmt(requestedQuantity)} pzs',
                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF1F4E79)),
@@ -145,19 +148,23 @@ class InsufficientStockDialog extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Balance proyectado:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.red.shade100,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            '${_fmt(resultingStock)} pzs (Negativo)',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.red.shade900,
+                        const Expanded(child: Text('Balance proyectado:', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.red.shade100,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '${_fmt(resultingStock)} pzs (Negativo)',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.red.shade900,
+                              ),
                             ),
                           ),
                         ),
@@ -184,7 +191,10 @@ class InsufficientStockDialog extends StatelessWidget {
             ),
             onPressed: () => Navigator.of(context).pop(InsufficientStockDecision.adjustToLimit),
             child: Text(
-              'No continuar / Ajustar ($limitLabel) [Esc]',
+              context.buttonLabel(
+                desktop: 'No continuar / Ajustar ($limitLabel) [Esc]',
+                compact: 'Ajustar ($limitLabel)',
+              ),
               style: TextStyle(color: Colors.grey.shade800, fontSize: 13),
             ),
           ),
@@ -195,9 +205,12 @@ class InsufficientStockDialog extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             ),
             onPressed: () => Navigator.of(context).pop(InsufficientStockDecision.allowNegative),
-            child: const Text(
-              'Continuar con la venta (Dejar en negativo) [Enter]',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+            child: Text(
+              context.buttonLabel(
+                desktop: 'Continuar con la venta (Dejar en negativo) [Enter]',
+                compact: 'Continuar (en negativo)',
+              ),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
             ),
           ),
         ],

@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../../core/string_utils.dart';
+import '../../core/utils/responsive_layout.dart';
 import '../../data/hardware/esc_pos_ticket_builder.dart';
 import '../../data/hardware/printer_service.dart';
 import '../../data/local/business_config.dart';
@@ -105,13 +106,11 @@ class _QuoteDialogState extends State<QuoteDialog> {
 
   Future<void> _printDocument(String folio, DateTime now) async {
     if (widget.printerService != null && widget.printerService!.config.type != PrinterConnectionType.disabled) {
-      final ticketData = TicketPrintData(
-        negocioNombre: _effectiveNegocioNombre,
-        negocioLeyenda: _effectiveLeyenda,
-        rfc: BusinessConfig.current.negocioRfc,
-        direccion: BusinessConfig.current.negocioDireccion,
-        telefono: _effectiveTelefono,
-        mensajeSuperior: '*** ${_mostrarComoFactura ? "FACTURA CFDI 4.0 (PRUEBA)" : "COTIZACIÓN INFORMATIVA"} ***',
+      final cfg = await BusinessConfig.ensureLoaded();
+      final ticketData = TicketPrintData.fromBusinessConfig(
+        config: cfg,
+        fallbackNegocioNombre: _effectiveNegocioNombre,
+        mensajeSuperiorOverride: '*** ${_mostrarComoFactura ? "FACTURA CFDI 4.0 (PRUEBA)" : "COTIZACIÓN INFORMATIVA"} ***',
         folio: folio,
         fecha: now,
         cajero: 'VENTAS',
@@ -123,17 +122,11 @@ class _QuoteDialogState extends State<QuoteDialog> {
         total: widget.total,
         pagos: [PaymentMethodBreakdown(metodo: 'Cotizado', monto: widget.total)],
         cambio: 0.0,
-        piePagina: 'Precios sujetos a cambio sin previo aviso.',
-        mostrarCodigoBarras: BusinessConfig.current.ticketMostrarCodigoBarras,
+        piePaginaOverride: 'Precios sujetos a cambio sin previo aviso.',
       );
       final res = await widget.printerService!.printSaleTicketAsync(ticketData, openCashDrawer: false);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res.message),
-            backgroundColor: res.success ? const Color(0xFF2E7D32) : Colors.orange.shade800,
-          ),
-        );
+        PrinterService.showPrintResultFeedback(context, res);
       }
     } else {
       await _saveAsPdf(folio, now);
@@ -571,18 +564,20 @@ class _QuoteDialogState extends State<QuoteDialog> {
                       label: const Text('🖨️ Imprimir', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                       onPressed: _isExporting ? null : () => _printDocument(folio, now),
                     ),
-                    const SizedBox(width: 12),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.grey.shade800,
-                        side: BorderSide(color: Colors.grey.shade400),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    if (!ResponsiveLayout.isCompactScreen(context)) ...[
+                      const SizedBox(width: 12),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.grey.shade800,
+                          side: BorderSide(color: Colors.grey.shade400),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        ),
+                        icon: const Icon(Icons.close, size: 16),
+                        label: const Text('Cerrar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                        onPressed: () => Navigator.of(context).pop(),
                       ),
-                      icon: const Icon(Icons.close, size: 16),
-                      label: const Text('Cerrar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
+                    ],
                   ],
                 ),
               ),

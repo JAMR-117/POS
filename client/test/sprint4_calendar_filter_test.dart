@@ -144,7 +144,7 @@ void main() {
       fakeSalesRepo = FakeSalesRepositorySprint4();
     });
 
-    testWidgets('4.1. Menús desplegables inicializan con la fecha actual y muestran los tickets de Hoy', (tester) async {
+    testWidgets('4.1. Filtro de Periodo inicializa en Hoy y muestra los tickets de Hoy', (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -168,10 +168,10 @@ void main() {
       await tester.pumpWidget(_buildTestApp(salesRepo: fakeSalesRepo, authCtrl: authCtrl));
       await pumpFrames(tester);
 
-      // Comprobar presencia de los menús desplegables Día, Mes y Año
-      expect(find.byKey(const Key('dropdown_day_filter')), findsOneWidget);
-      expect(find.byKey(const Key('dropdown_month_filter')), findsOneWidget);
-      expect(find.byKey(const Key('dropdown_year_filter')), findsOneWidget);
+      // Comprobar presencia de los botones fijos 50/50 de Periodo y Estatus
+      expect(find.byKey(const Key('history_period_filter_button')), findsOneWidget);
+      expect(find.byKey(const Key('history_status_filter_button')), findsOneWidget);
+      expect(find.text('Periodo: Hoy'), findsOneWidget);
 
       // Comprobar que solo el ticket de hoy está visible en la lista
       expect(find.textContaining('TK-001'), findsOneWidget);
@@ -183,37 +183,7 @@ void main() {
       expect(fakeSalesRepo.lastStartDate?.year, now.year);
     });
 
-    testWidgets('4.2. Filtrado por Día específico actualiza la consulta y lista el ticket correspondiente', (tester) async {
-      tester.view.physicalSize = const Size(1920, 1080);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      final now = DateTime.now();
-      // Ticket en día 5 del mes actual
-      const targetDay = 5;
-      final dateDay5 = DateTime(now.year, now.month, targetDay, 14, 30);
-      fakeSalesRepo.mockSales.add(
-        _createMockSale(id: 'TK-DAY5', folio: 'TK-005', fecha: dateDay5, total: 420.0),
-      );
-
-      await tester.pumpWidget(_buildTestApp(salesRepo: fakeSalesRepo, authCtrl: authCtrl));
-      await pumpFrames(tester);
-
-      // Cambiar día mediante el Dropdown
-      final dayDropdown = tester.widget<DropdownButton<int?>>(find.byKey(const Key('dropdown_day_filter')));
-      dayDropdown.onChanged!(5);
-      await pumpFrames(tester);
-
-      // Comprobar que se consultó con fecha del día 5
-      expect(fakeSalesRepo.lastStartDate?.day, 5);
-      expect(fakeSalesRepo.lastEndDate?.day, 5);
-      expect(find.textContaining('TK-005'), findsOneWidget);
-    });
-
-    testWidgets('4.3. Selección de "Todo el mes" consulta el mes completo del 1 al último día', (tester) async {
+    testWidgets('4.2. Selección de "Este Mes" consulta el mes completo del 1 al último día', (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -232,10 +202,11 @@ void main() {
       await tester.pumpWidget(_buildTestApp(salesRepo: fakeSalesRepo, authCtrl: authCtrl));
       await pumpFrames(tester);
 
-      // Cambiar a "Todo el mes" (null) mediante el Dropdown
-      final dayDropdown = tester.widget<DropdownButton<int?>>(find.byKey(const Key('dropdown_day_filter')));
-      dayDropdown.onChanged!(null);
-      await pumpFrames(tester);
+      // Cambiar a "Este Mes" mediante el menú vertical de Periodo
+      await tester.tap(find.byKey(const Key('history_period_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('period_option_thisMonth')));
+      await tester.pumpAndSettle();
 
       // Límites abarcan desde el día 1 hasta fin de mes
       expect(fakeSalesRepo.lastStartDate?.day, 1);
@@ -247,41 +218,7 @@ void main() {
       expect(find.textContaining('TK-M2'), findsOneWidget);
     });
 
-    testWidgets('4.4. Flechas de navegación rápida entre periodos (< y >) avanzan y retroceden días', (tester) async {
-      tester.view.physicalSize = const Size(1920, 1080);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      final now = DateTime.now();
-      await tester.pumpWidget(_buildTestApp(salesRepo: fakeSalesRepo, authCtrl: authCtrl));
-      await pumpFrames(tester);
-
-      final initialDay = fakeSalesRepo.lastStartDate!.day;
-
-      // Clic en Flecha Anterior (<)
-      await tester.tap(find.byKey(const Key('btn_prev_period')));
-      await pumpFrames(tester);
-
-      // Debe haber retrocedido un día
-      final expectedPrev = DateTime(now.year, now.month, initialDay).subtract(const Duration(days: 1));
-      expect(fakeSalesRepo.lastStartDate?.day, expectedPrev.day);
-      expect(fakeSalesRepo.lastStartDate?.month, expectedPrev.month);
-
-      // Clic en Flecha Siguiente (>) dos veces
-      await tester.tap(find.byKey(const Key('btn_next_period')));
-      await pumpFrames(tester);
-      await tester.tap(find.byKey(const Key('btn_next_period')));
-      await pumpFrames(tester);
-
-      // Debe haber avanzado un día respecto al día inicial
-      final expectedNext = DateTime(now.year, now.month, initialDay).add(const Duration(days: 1));
-      expect(fakeSalesRepo.lastStartDate?.day, expectedNext.day);
-    });
-
-    testWidgets('4.5. Atajos rápidos (Ayer, Este Mes, Todo el Historial, Hoy) funcionan con 1 clic', (tester) async {
+    testWidgets('4.3. Opciones verticales de Periodo (Ayer, Últimos 7 días, Este Mes, Todo, Hoy) actualizan consulta', (tester) async {
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -295,68 +232,45 @@ void main() {
       final now = DateTime.now();
       final yesterday = now.subtract(const Duration(days: 1));
 
-      // 1. Clic en "Ayer"
-      await tester.tap(find.byKey(const Key('btn_yesterday_filter')));
-      await pumpFrames(tester);
+      // 1. "Ayer"
+      await tester.tap(find.byKey(const Key('history_period_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('period_option_yesterday')));
+      await tester.pumpAndSettle();
       expect(fakeSalesRepo.lastStartDate?.day, yesterday.day);
 
-      // 2. Clic en "Este Mes"
-      await tester.tap(find.byKey(const Key('btn_this_month_filter')));
-      await pumpFrames(tester);
+      // 2. "Últimos 7 días"
+      await tester.tap(find.byKey(const Key('history_period_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('period_option_last7Days')));
+      await tester.pumpAndSettle();
+      final expected7Start = now.subtract(const Duration(days: 6));
+      expect(fakeSalesRepo.lastStartDate?.day, expected7Start.day);
+
+      // 3. "Este Mes"
+      await tester.tap(find.byKey(const Key('history_period_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('period_option_thisMonth')));
+      await tester.pumpAndSettle();
       expect(fakeSalesRepo.lastStartDate?.day, 1);
 
-      // 3. Clic en "Todo" (sin límites de fecha)
-      await tester.tap(find.byKey(const Key('btn_all_history_filter')));
-      await pumpFrames(tester);
+      // 4. "Todo el historial"
+      await tester.tap(find.byKey(const Key('history_period_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('period_option_all')));
+      await tester.pumpAndSettle();
       expect(fakeSalesRepo.lastStartDate, isNull);
       expect(fakeSalesRepo.lastEndDate, isNull);
 
-      // 4. Clic en "Hoy" (restablece)
-      await tester.tap(find.byKey(const Key('btn_today_filter')));
-      await pumpFrames(tester);
+      // 5. "Hoy"
+      await tester.tap(find.byKey(const Key('history_period_filter_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('period_option_today')));
+      await tester.pumpAndSettle();
       expect(fakeSalesRepo.lastStartDate?.day, now.day);
     });
 
-    testWidgets('4.6. Entrada manual de fecha: acepta fecha válida y rechaza fecha inválida sin crasheo', (tester) async {
-      tester.view.physicalSize = const Size(1920, 1080);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      await tester.pumpWidget(_buildTestApp(salesRepo: fakeSalesRepo, authCtrl: authCtrl));
-      await pumpFrames(tester);
-
-      // 1. Escribir fecha válida: 15/05/2025
-      final manualInput = find.byKey(const Key('input_manual_date'));
-      expect(manualInput, findsOneWidget);
-
-      await tester.enterText(manualInput, '15/05/2025');
-      await pumpFrames(tester);
-
-      await tester.tap(find.byKey(const Key('btn_apply_manual_date')));
-      await pumpFrames(tester);
-
-      // Validar que se actualizó el período
-      expect(fakeSalesRepo.lastStartDate?.year, 2025);
-      expect(fakeSalesRepo.lastStartDate?.month, 5);
-      expect(fakeSalesRepo.lastStartDate?.day, 15);
-
-      // 2. Escribir fecha inválida (31 de febrero de 2025 no existe)
-      await tester.enterText(manualInput, '31/02/2025');
-      await pumpFrames(tester);
-
-      await tester.tap(find.byKey(const Key('btn_apply_manual_date')));
-      await pumpFrames(tester);
-
-      // El sistema debe rechazar la fecha y no cambiar el estado
-      expect(find.textContaining('Fecha no válida'), findsOneWidget);
-      expect(fakeSalesRepo.lastStartDate?.year, 2025);
-      expect(fakeSalesRepo.lastStartDate?.month, 5); // Sigue en mayo, no cambió a febrero inválido
-    });
-
-    testWidgets('4.7. Responsividad: Barra de filtros y navegación de fecha sin RenderFlex overflow en 1280x800', (tester) async {
+    testWidgets('4.4. Responsividad: Barra fija 50/50 sin RenderFlex overflow en 1280x800', (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
@@ -367,13 +281,9 @@ void main() {
       await tester.pumpWidget(_buildTestApp(salesRepo: fakeSalesRepo, authCtrl: authCtrl));
       await pumpFrames(tester);
 
-      // Verificar que los controles existen y están renderizados
-      expect(find.byKey(const Key('dropdown_day_filter')), findsOneWidget);
-      expect(find.byKey(const Key('dropdown_month_filter')), findsOneWidget);
-      expect(find.byKey(const Key('dropdown_year_filter')), findsOneWidget);
-      expect(find.byKey(const Key('btn_prev_period')), findsOneWidget);
-      expect(find.byKey(const Key('btn_next_period')), findsOneWidget);
-      expect(find.byKey(const Key('btn_today_filter')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('history_period_filter_button')), findsOneWidget);
+      expect(find.byKey(const Key('history_status_filter_button')), findsOneWidget);
     });
   });
 }
