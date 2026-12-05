@@ -8623,18 +8623,18 @@
       "precio_cerrajero": 24,
       "precio_taller": 27.2,
       "porcentaje_impuesto": 0,
-      "departamento": "Automotriz",
+      "departamento": "Residencial",
       "stock_actual": 6,
       "stock_minimo": 5,
       "es_a_granel": 0,
       "es_servicio": 0,
       "departamentos_aplicables": "Todos",
-      "cantidad_insumo": 0,
+      "cantidad_insumo": 1,
       "total_unidades_vendidas": 13,
       "ventas_ultimos_30dias": 0,
       "ultima_venta_at": "2026-01-15T15:58:14Z",
       "created_at": "2026-10-20T22:11:39.4604653Z",
-      "updated_at": "2026-12-05T20:02:35.7139102Z"
+      "updated_at": "2026-12-05T20:34:05.059485Z"
     },
     "HK-CORSA": {
       "id": "HK-CORSA",
@@ -19953,6 +19953,12 @@
       "terminal_id": "terminal-default-001",
       "event_type": "AJUSTE_INVENTARIO",
       "processed_at": "2026-11-13T23:13:30.217777Z"
+    },
+    "HK-CIRCLE_1796502835968_terminal-default-001": {
+      "event_id": "HK-CIRCLE_1796502835968",
+      "terminal_id": "terminal-default-001",
+      "event_type": "PRODUCTO_MODIFICADO",
+      "processed_at": "2026-12-05T20:34:05.0922837Z"
     },
     "TR5E DUP_1792539952370_terminal-default-001": {
       "event_id": "TR5E DUP_1792539952370",

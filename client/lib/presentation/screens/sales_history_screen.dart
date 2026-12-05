@@ -99,10 +99,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
   DateFilterPeriod _selectedPeriod = DateFilterPeriod.today;
   String _selectedStatus = 'todos'; // 'todos' | 'completado' | 'cancelado'
 
-  // Fecha personalizada opcional
-  int _selectedYear = DateTime.now().year;
-  int _selectedMonth = DateTime.now().month;
-  int? _selectedDay = DateTime.now().day;
+  // Rango personalizado (Fecha Inicio y Fecha Fin)
+  DateTime? _customStartDate;
+  DateTime? _customEndDate;
 
   // Datos
   List<SaleRecord> _sales = [];
@@ -190,61 +189,38 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
           DateTime(now.year, now.month, daysInMonth, 23, 59, 59, 999),
         );
       case DateFilterPeriod.custom:
-        final daysInMonth = DateUtils.getDaysInMonth(_selectedYear, _selectedMonth);
-        final day = _selectedDay;
-        if (day != null) {
-          final safeDay = day.clamp(1, daysInMonth);
-          return (
-            DateTime(_selectedYear, _selectedMonth, safeDay, 0, 0, 0),
-            DateTime(_selectedYear, _selectedMonth, safeDay, 23, 59, 59, 999),
-          );
-        }
+        final start = _customStartDate ?? DateTime(now.year, now.month, now.day);
+        final end = _customEndDate ?? start;
         return (
-          DateTime(_selectedYear, _selectedMonth, 1, 0, 0, 0),
-          DateTime(_selectedYear, _selectedMonth, daysInMonth, 23, 59, 59, 999),
+          DateTime(start.year, start.month, start.day, 0, 0, 0),
+          DateTime(end.year, end.month, end.day, 23, 59, 59, 999),
         );
     }
   }
 
   void _selectToday() {
-    final now = DateTime.now();
     setState(() {
-      _selectedYear = now.year;
-      _selectedMonth = now.month;
-      _selectedDay = now.day;
       _selectedPeriod = DateFilterPeriod.today;
     });
     _loadAllAuditData();
   }
 
   void _selectYesterday() {
-    final yest = DateTime.now().subtract(const Duration(days: 1));
     setState(() {
-      _selectedYear = yest.year;
-      _selectedMonth = yest.month;
-      _selectedDay = yest.day;
       _selectedPeriod = DateFilterPeriod.yesterday;
     });
     _loadAllAuditData();
   }
 
   void _selectLast7Days() {
-    final now = DateTime.now();
     setState(() {
-      _selectedYear = now.year;
-      _selectedMonth = now.month;
-      _selectedDay = now.day;
       _selectedPeriod = DateFilterPeriod.last7Days;
     });
     _loadAllAuditData();
   }
 
   void _selectThisMonth() {
-    final now = DateTime.now();
     setState(() {
-      _selectedYear = now.year;
-      _selectedMonth = now.month;
-      _selectedDay = null;
       _selectedPeriod = DateFilterPeriod.thisMonth;
     });
     _loadAllAuditData();
@@ -257,26 +233,66 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
     _loadAllAuditData();
   }
 
-  Future<void> _pickCustomDate() async {
-    final initialDate = DateTime(
-      _selectedYear,
-      _selectedMonth,
-      (_selectedDay ?? DateTime.now().day).clamp(1, DateUtils.getDaysInMonth(_selectedYear, _selectedMonth)),
-    );
-    final picked = await showDatePicker(
+  Future<void> _pickCustomDateRange() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final firstDate = DateTime(2020, 1, 1);
+
+    DateTimeRange initialRange;
+    if (_customStartDate != null && _customEndDate != null) {
+      final safeStart = _customStartDate!.isBefore(firstDate)
+          ? firstDate
+          : (_customStartDate!.isAfter(today) ? today : _customStartDate!);
+      final safeEnd = _customEndDate!.isAfter(today)
+          ? today
+          : (_customEndDate!.isBefore(safeStart) ? safeStart : _customEndDate!);
+      initialRange = DateTimeRange(start: safeStart, end: safeEnd);
+    } else {
+      final defaultStart = today.subtract(const Duration(days: 6));
+      initialRange = DateTimeRange(
+        start: defaultStart.isBefore(firstDate) ? firstDate : defaultStart,
+        end: today,
+      );
+    }
+
+    final picked = await showDateRangePicker(
       context: context,
-      initialDate: initialDate,
-      firstDate: DateTime(2020, 1, 1),
-      lastDate: DateTime(2030, 12, 31),
-      helpText: 'Seleccionar fecha de consulta',
+      firstDate: firstDate,
+      lastDate: today,
+      initialDateRange: initialRange,
+      helpText: 'Seleccionar periodo personalizado',
       cancelText: 'Cancelar',
       confirmText: 'Aplicar',
+      saveText: 'Aplicar',
+      fieldStartLabelText: 'Fecha inicio',
+      fieldEndLabelText: 'Fecha fin',
+      builder: (context, child) {
+        final baseTheme = Theme.of(context);
+        return Theme(
+          data: baseTheme.copyWith(
+            colorScheme: const ColorScheme.light(
+              primary: Color(0xFF1F4E79),
+              onPrimary: Colors.white,
+              secondary: Color(0xFF2B6CB0),
+              onSecondary: Colors.white,
+              surface: Colors.white,
+              onSurface: Color(0xFF1E293B),
+            ),
+            appBarTheme: const AppBarTheme(
+              backgroundColor: Color(0xFF1F4E79),
+              foregroundColor: Colors.white,
+            ),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
     );
+
     if (picked == null || !mounted) return;
+
     setState(() {
-      _selectedYear = picked.year;
-      _selectedMonth = picked.month;
-      _selectedDay = picked.day;
+      _customStartDate = DateTime(picked.start.year, picked.start.month, picked.start.day);
+      _customEndDate = DateTime(picked.end.year, picked.end.month, picked.end.day);
       _selectedPeriod = DateFilterPeriod.custom;
     });
     _loadAllAuditData();
@@ -295,9 +311,17 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
       case DateFilterPeriod.all:
         return 'Periodo: Todo';
       case DateFilterPeriod.custom:
-        final d = (_selectedDay ?? 1).toString().padLeft(2, '0');
-        final m = _selectedMonth.toString().padLeft(2, '0');
-        return isCompact ? '$d/$m/$_selectedYear' : 'Periodo: $d/$m/$_selectedYear';
+        final now = DateTime.now();
+        final s = _customStartDate ?? now;
+        final e = _customEndDate ?? s;
+        final sd = s.day.toString().padLeft(2, '0');
+        final sm = s.month.toString().padLeft(2, '0');
+        final ed = e.day.toString().padLeft(2, '0');
+        final em = e.month.toString().padLeft(2, '0');
+        if (isCompact) {
+          return '$sd/$sm - $ed/$em';
+        }
+        return '$sd/$sm/${s.year} - $ed/$em/${e.year}';
     }
   }
 
@@ -1578,7 +1602,7 @@ Total Eventos Cronológicos: ${_timeline.length}
             _selectAllHistory();
             break;
           case 'custom':
-            _pickCustomDate();
+            _pickCustomDateRange();
             break;
         }
       },
@@ -1616,8 +1640,8 @@ Total Eventos Cronológicos: ${_timeline.length}
         const PopupMenuDivider(),
         _buildPeriodMenuItem(
           value: 'custom',
-          label: 'Elegir fecha...',
-          icon: Icons.edit_calendar,
+          label: 'Personalizado (Elegir fechas)',
+          icon: Icons.calendar_today,
           isSelected: _selectedPeriod == DateFilterPeriod.custom,
         ),
       ],

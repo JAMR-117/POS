@@ -207,6 +207,41 @@ func (s *Service) processSingleEventLocal(terminalID string, event SyncEventDTO)
 		if err := json.Unmarshal(event.Payload, &payload); err == nil && payload.ProductoID != "" {
 			_ = s.localStore.RecordAdjustment(payload.ProductoID, payload.StockFisico)
 		}
+	case "ENTRADA_MERCANCIA":
+		var payload struct {
+			ProductoID    string  `json:"producto_id"`
+			Cantidad      float64 `json:"cantidad"`
+			CostoUnitario float64 `json:"costo_unitario"`
+			Items         []struct {
+				ProductoID    string  `json:"producto_id"`
+				Cantidad      float64 `json:"cantidad"`
+				CostoUnitario float64 `json:"costo_unitario"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(event.Payload, &payload); err == nil {
+			applyEntry := func(pid string, qty float64, cost float64) {
+				if pid == "" || qty <= 0 {
+					return
+				}
+				for _, existing := range s.localStore.GetAllProducts() {
+					if existing.ID == pid {
+						existing.StockActual += qty
+						if cost > 0 {
+							existing.PrecioCompra = cost
+						}
+						_ = s.localStore.UpsertProduct(existing)
+						return
+					}
+				}
+			}
+			if len(payload.Items) > 0 {
+				for _, it := range payload.Items {
+					applyEntry(it.ProductoID, it.Cantidad, it.CostoUnitario)
+				}
+			} else {
+				applyEntry(payload.ProductoID, payload.Cantidad, payload.CostoUnitario)
+			}
+		}
 	case "MOVIMIENTO_CAJA":
 		var payload CashMovementPayload
 		if err := json.Unmarshal(event.Payload, &payload); err == nil && payload.MovimientoID != "" {
@@ -242,7 +277,7 @@ func (s *Service) processSingleEventLocal(terminalID string, event SyncEventDTO)
 				Fecha:     payload.Fecha,
 			})
 		}
-	case "CLIENTE_CREADO", "CLIENTE_MODIFICADO":
+	case "CLIENTE_GUARDADO", "CLIENTE_CREADO", "CLIENTE_MODIFICADO":
 		var clientData map[string]any
 		if err := json.Unmarshal(event.Payload, &clientData); err == nil {
 			if cid, ok := clientData["id"].(string); ok && cid != "" {

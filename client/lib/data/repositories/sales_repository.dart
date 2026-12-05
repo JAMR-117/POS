@@ -2340,21 +2340,13 @@ class SalesRepository {
 
 
     if (startDate != null) {
-
       conditions.add("fecha_venta >= ?");
-
-      whereArgs.add(startDate.toIso8601String());
-
+      whereArgs.add(startDate.toUtc().toIso8601String());
     }
 
-
-
     if (endDate != null) {
-
       conditions.add("fecha_venta <= ?");
-
-      whereArgs.add(endDate.toIso8601String());
-
+      whereArgs.add(endDate.toUtc().toIso8601String());
     }
 
 
@@ -2412,11 +2404,11 @@ class SalesRepository {
 
     if (startDate != null) {
       whereClauses.add('fecha >= ?');
-      whereArgs.add(startDate.toIso8601String());
+      whereArgs.add(startDate.toUtc().toIso8601String());
     }
     if (endDate != null) {
       whereClauses.add('fecha <= ?');
-      whereArgs.add(endDate.toIso8601String());
+      whereArgs.add(endDate.toUtc().toIso8601String());
     }
     if (query != null && query.trim().isNotEmpty) {
       whereClauses.add('(producto_desc LIKE ? OR producto_id LIKE ? OR motivo LIKE ?)');
@@ -2446,11 +2438,11 @@ class SalesRepository {
 
     if (startDate != null) {
       whereClauses.add('fecha >= ?');
-      whereArgs.add(startDate.toIso8601String());
+      whereArgs.add(startDate.toUtc().toIso8601String());
     }
     if (endDate != null) {
       whereClauses.add('fecha <= ?');
-      whereArgs.add(endDate.toIso8601String());
+      whereArgs.add(endDate.toUtc().toIso8601String());
     }
 
     final whereString = whereClauses.isNotEmpty ? whereClauses.join(' AND ') : null;
@@ -2475,11 +2467,11 @@ class SalesRepository {
 
     if (startDate != null) {
       whereClauses.add('a.fecha >= ?');
-      whereArgs.add(startDate.toIso8601String());
+      whereArgs.add(startDate.toUtc().toIso8601String());
     }
     if (endDate != null) {
       whereClauses.add('a.fecha <= ?');
-      whereArgs.add(endDate.toIso8601String());
+      whereArgs.add(endDate.toUtc().toIso8601String());
     }
 
     final whereString = whereClauses.isNotEmpty ? 'WHERE ${whereClauses.join(' AND ')}' : '';

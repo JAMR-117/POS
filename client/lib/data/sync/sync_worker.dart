@@ -121,8 +121,13 @@ class SyncWorker extends ChangeNotifier {
         await _handleServerAcks(response.acknowledgedIds, response.errors, events);
       }
 
-      // 3. Descargar actualizaciones desde PostgreSQL (PULL)
-      await _pullServerUpdates();
+      // 3. Descargar actualizaciones desde PostgreSQL (PULL) solo cuando
+      // la cola local esté vacía, evitando sobrescribir stock/ventas/compras
+      // pendientes por subir al servidor.
+      await _refreshPendingCount();
+      if (_pendingCount == 0) {
+        await _pullServerUpdates();
+      }
 
       await _refreshPendingCount();
       _lastSyncTime = DateTime.now();

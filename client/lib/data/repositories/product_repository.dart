@@ -5,6 +5,7 @@ import '../../core/department_theme.dart';
 import '../../core/string_utils.dart';
 import '../local/database_helper.dart';
 import '../local/models.dart';
+import 'sales_repository.dart';
 
 class ProductRepository {
   final DatabaseHelper _dbHelper;
@@ -348,7 +349,9 @@ class ProductRepository {
     final isoNow = DateTime.now().toUtc().toIso8601String();
 
     await db.transaction((txn) async {
+      int itemSeq = 0;
       for (final item in items) {
+        itemSeq++;
         final String prodId = item['producto_id'];
         final double qty = (item['cantidad'] as num).toDouble();
         final double cost = (item['precio_compra'] as num).toDouble();
@@ -390,7 +393,7 @@ class ProductRepository {
           precioVenta: newSalePrice ?? currentProd.precioVenta,
         );
         await txn.insert('sync_queue', {
-          'id': 'RECEIPT_${prodId}_${DateTime.now().millisecondsSinceEpoch}',
+          'id': 'RECEIPT_${prodId}_${DateTime.now().microsecondsSinceEpoch}_$itemSeq',
           'event_type': 'PRODUCTO_MODIFICADO',
           'payload': jsonEncode(updatedProd.toMap()),
           'sync_status': 'pending',
@@ -398,6 +401,7 @@ class ProductRepository {
         });
       }
     });
+    SalesRepository.notifyHistoryChanged();
   }
 
   /// Entrada rápida de stock desde el Inspector
@@ -429,13 +433,14 @@ class ProductRepository {
 
       final updatedProd = currentProd.copyWith(stockActual: newStock);
       await txn.insert('sync_queue', {
-        'id': 'QUICK_${productoId}_${DateTime.now().millisecondsSinceEpoch}',
+        'id': 'QUICK_${productoId}_${DateTime.now().microsecondsSinceEpoch}',
         'event_type': 'PRODUCTO_MODIFICADO',
         'payload': jsonEncode(updatedProd.toMap()),
         'sync_status': 'pending',
         'created_at': isoNow,
       });
     });
+    SalesRepository.notifyHistoryChanged();
   }
 
   /// Aplica ajustes de auditoría física por gaveta o departamento
@@ -473,10 +478,10 @@ class ProductRepository {
         );
 
         await txn.insert('sync_queue', {
-          'id': 'AUDIT_${prodId}_${DateTime.now().millisecondsSinceEpoch}',
+          'id': 'AUDIT_${prodId}_${DateTime.now().microsecondsSinceEpoch}_$adjustedCount',
           'event_type': 'AJUSTE_INVENTARIO',
           'payload': jsonEncode({
-            'ajuste_id': 'ADJ_${DateTime.now().millisecondsSinceEpoch}',
+            'ajuste_id': 'ADJ_${DateTime.now().microsecondsSinceEpoch}_$adjustedCount',
             'producto_id': prodId,
             'stock_teorico': currentStock,
             'stock_fisico': physicalCount,
@@ -492,6 +497,9 @@ class ProductRepository {
         adjustedCount++;
       }
     });
+    if (adjustedCount > 0) {
+      SalesRepository.notifyHistoryChanged();
+    }
 
     return adjustedCount;
   }
