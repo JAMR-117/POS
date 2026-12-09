@@ -55,7 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   final TextEditingController _pdfDirectoryCtrl = TextEditingController(text: r'C:\POS\Cotizaciones');
 
   // 2. Reglas de Venta, Mayoreo y Crédito
-  bool _mayoreoAutoEnabled = true;
+  bool _mayoreoAutoEnabled = false;
   final TextEditingController _mayoreoUmbralCtrl = TextEditingController(text: '5.0');
   bool _creditoClientesHabilitado = true;
   bool _redondeoHabilitado = true;
@@ -69,6 +69,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   String _paperWidth = '80mm'; // '58mm' o '80mm'
   String _ticketFontFamily = 'Fuente A';
   String _ticketFontSize = 'Normal';
+  String _ticketCodePage = 'CP850'; // 'CP850' | 'WPC1252' | 'ASCII'
   bool _ticketMostrarLogo = true;
   bool _ticketMostrarNombre = true;
   bool _ticketMostrarContacto = true;
@@ -89,7 +90,6 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
   final TextEditingController _printerPortCtrl = TextEditingController(text: '9100');
   List<String> _detectedPrinters = [];
   bool _isDetectingPrinters = false;
-  bool _isTestingPrinter = false;
 
   // Lector de código de barras
   final TextEditingController _barcodeTestCtrl = TextEditingController();
@@ -604,6 +604,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       _paperWidth = cfg.ticketAnchoPapel;
       _ticketFontFamily = cfg.ticketFontFamily;
       _ticketFontSize = cfg.ticketFontSize;
+      _ticketCodePage = cfg.ticketCodePage;
       _ticketMostrarLogo = cfg.ticketMostrarLogo;
       _ticketMostrarNombre = cfg.ticketMostrarNombre;
       _ticketMostrarContacto = cfg.ticketMostrarContacto;
@@ -685,6 +686,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
       ticketAnchoPapel: _paperWidth,
       ticketFontFamily: _ticketFontFamily,
       ticketFontSize: _ticketFontSize,
+      ticketCodePage: _ticketCodePage,
       ticketMostrarLogo: _ticketMostrarLogo,
       ticketMostrarNombre: _ticketMostrarNombre,
       ticketMostrarContacto: _ticketMostrarContacto,
@@ -1227,127 +1229,6 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
             ),
           ),
         ),
-
-        // Preferencias Generales
-        Card(
-          elevation: 1,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          margin: const EdgeInsets.only(bottom: 20),
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.tune, color: Color(0xFF1F4E79), size: 22),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Preferencias Generales del Sistema',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF1F4E79)),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('settings_tab1_redondeo_switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Activar función de redondeo en cobros en efectivo', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: const Text('Aplica el redondeo comercial a cobros en efectivo en caja (desactivable para centavos exactos).'),
-                  value: _redondeoHabilitado,
-                  activeThumbColor: const Color(0xFF2E7D32),
-                  onChanged: (val) => setState(() => _redondeoHabilitado = val),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
-
-        // Cierre Automático de Turno por Cambio de Día (Offline-First)
-        Card(
-          elevation: 1,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.schedule_send_outlined, color: Color(0xFF1F4E79), size: 22),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Cierre Automático de Turno Diario',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF1F4E79)),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SwitchListTile(
-                  key: const Key('settings_auto_close_shift_switch'),
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    'Cierre automático de turno al finalizar el día',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Si un turno quedó abierto de un día operativo anterior, el sistema ejecutará automáticamente un Corte Z en teórico (discrepancia \$0.00) al cambiar de día sin requerir internet.',
-                  ),
-                  value: _autoCloseShiftEnabled,
-                  activeThumbColor: const Color(0xFF1F4E79),
-                  onChanged: (val) => setState(() => _autoCloseShiftEnabled = val),
-                ),
-                if (_autoCloseShiftEnabled) ...[
-                  const SizedBox(height: 10),
-                  const Text(
-                    'Hora de corte diario (cambio de día operativo):',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Elige 00:00 para medianoche, o una hora posterior (01:00 - 05:00) si tu negocio opera hasta madrugada.',
-                    style: TextStyle(fontSize: 12, color: Colors.black54),
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    width: 280,
-                    child: DropdownButtonFormField<int>(
-                      key: const Key('settings_auto_close_cutoff_dropdown'),
-                      initialValue: ShiftAutoCloseConfigService.availableCutoffHours.contains(_autoCloseCutoffHour)
-                          ? _autoCloseCutoffHour
-                          : 0,
-                      decoration: const InputDecoration(
-                        labelText: 'Hora de corte diario',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.access_time),
-                        isDense: true,
-                      ),
-                      items: ShiftAutoCloseConfigService.availableCutoffHours
-                          .map(
-                            (hour) => DropdownMenuItem<int>(
-                              value: hour,
-                              child: Text(ShiftAutoCloseConfigService.formatHourLabel(hour)),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() => _autoCloseCutoffHour = val);
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
       ],
     );
   }
@@ -1516,6 +1397,95 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                     ],
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        // Cierre Automático de Turno por Cambio de Día (Offline-First)
+        Card(
+          elevation: 1,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.schedule_send_outlined, color: Color(0xFF1F4E79), size: 22),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Cierre Automático de Turno Diario',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF1F4E79)),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const Key('settings_auto_close_shift_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Cierre automático de turno al finalizar el día',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Si un turno quedó abierto de un día operativo anterior, el sistema ejecutará automáticamente un Corte Z en teórico (discrepancia \$0.00) al cambiar de día sin requerir internet.',
+                  ),
+                  value: _autoCloseShiftEnabled,
+                  activeThumbColor: const Color(0xFF1F4E79),
+                  onChanged: (val) => setState(() => _autoCloseShiftEnabled = val),
+                ),
+                if (_autoCloseShiftEnabled) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Hora de corte diario (cambio de día operativo):',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Elige 00:00 para medianoche, o una hora posterior (01:00 - 05:00) si tu negocio opera hasta madrugada.',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: DropdownButtonFormField<int>(
+                      key: const Key('settings_auto_close_cutoff_dropdown'),
+                      isExpanded: true,
+                      initialValue: ShiftAutoCloseConfigService.availableCutoffHours.contains(_autoCloseCutoffHour)
+                          ? _autoCloseCutoffHour
+                          : 0,
+                      decoration: const InputDecoration(
+                        labelText: 'Hora de corte diario',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.access_time),
+                        isDense: true,
+                      ),
+                      items: ShiftAutoCloseConfigService.availableCutoffHours
+                          .map(
+                            (hour) => DropdownMenuItem<int>(
+                              value: hour,
+                              child: Text(
+                                ShiftAutoCloseConfigService.formatHourLabel(hour),
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) {
+                          setState(() => _autoCloseCutoffHour = val);
+                        }
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -1731,6 +1701,8 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                 ),
               ],
             ),
+            const SizedBox(height: 12),
+            _buildCodePageSelector(),
             const SizedBox(height: 18),
 
             _buildSectionHeader('2. Textos Personalizados'),
@@ -2572,19 +2544,8 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
                   ),
                 ],
 
-                const SizedBox(height: 18),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF455A64),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                  icon: _isTestingPrinter
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                      : const Icon(Icons.print_outlined),
-                  label: const Text('🖨️ Imprimir Página de Prueba'),
-                  onPressed: _isTestingPrinter ? null : _testPrintPage,
-                ),
+                const SizedBox(height: 16),
+                _buildCodePageSelector(),
               ],
             ),
           ),
@@ -2713,23 +2674,44 @@ class _SettingsScreenState extends State<SettingsScreen> with SingleTickerProvid
     }
   }
 
-  Future<void> _testPrintPage() async {
-    if (widget.printerService == null) return;
-    setState(() => _isTestingPrinter = true);
-    try {
-      final res = await widget.printerService!.printTestPage();
-      if (mounted) {
-        PrinterService.showPrintResultFeedback(context, res);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error enviando prueba: $e'), backgroundColor: Colors.red),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isTestingPrinter = false);
-    }
+  Widget _buildCodePageSelector() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Tabla de Códigos ESC/POS (Impresión de Acentos y Ñ):',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: const Text('CP850 (Multilingüe - Recomendado)'),
+              selected: _ticketCodePage == 'CP850',
+              onSelected: (val) {
+                if (val) setState(() => _ticketCodePage = 'CP850');
+              },
+            ),
+            ChoiceChip(
+              label: const Text('WPC1252 (Windows Latin-1)'),
+              selected: _ticketCodePage == 'WPC1252',
+              onSelected: (val) {
+                if (val) setState(() => _ticketCodePage = 'WPC1252');
+              },
+            ),
+            ChoiceChip(
+              label: const Text('ASCII sin acentos (Impresoras muy antiguas)'),
+              selected: _ticketCodePage == 'ASCII',
+              onSelected: (val) {
+                if (val) setState(() => _ticketCodePage = 'ASCII');
+              },
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   // ===========================================================================

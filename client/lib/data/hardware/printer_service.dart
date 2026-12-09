@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/config/api_config_service.dart';
 import '../../core/utils/responsive_layout.dart';
 import '../local/business_config.dart';
 import 'esc_pos_ticket_builder.dart';
-import '../local/models.dart';
 
 enum PrinterConnectionType {
   windowsSpooler, // Impresora térmica USB instalada en Windows vía Backend Local
@@ -56,19 +56,42 @@ class PrintResult {
   final bool success;
   final String message;
   final String? plainTextTicket;
+  final bool offline;
 
   const PrintResult({
     required this.success,
     required this.message,
     this.plainTextTicket,
+    this.offline = false,
+  });
+}
+
+/// Representa únicamente el último ticket fallido por impresora desconectada.
+class PendingPrintJob {
+  final TicketPrintData ticketData;
+  final bool openCashDrawer;
+  final DateTime failedAt;
+
+  const PendingPrintJob({
+    required this.ticketData,
+    required this.openCashDrawer,
+    required this.failedAt,
   });
 }
 
 class PrinterService {
   PrinterConfig _config;
   late EscPosTicketBuilder _builder;
+  final http.Client? _injectedHttpClient;
+  final Duration reconnectPollInterval;
+
+  PendingPrintJob? _pendingLastFailedTicket;
+  Timer? _reconnectTimer;
+  bool _isFlushingPending = false;
 
   PrinterConfig get config => _config;
+  bool get hasPendingTicket => _pendingLastFailedTicket != null;
+  TicketPrintData? get pendingTicketData => _pendingLastFailedTicket?.ticketData;
 
   /// Retorna la URL del backend efectiva conectada a ApiConfigService
   String get effectiveBackendUrl =>
@@ -80,10 +103,70 @@ class PrinterService {
     _config = _config.copyWith(backendUrl: newUrl);
   }
 
-  PrinterService({PrinterConfig? config})
-      : _config = config ?? const PrinterConfig() {
+  PrinterService({
+    PrinterConfig? config,
+    http.Client? httpClient,
+    this.reconnectPollInterval = const Duration(seconds: 5),
+  })  : _config = config ?? const PrinterConfig(),
+        _injectedHttpClient = httpClient {
     _builder = EscPosTicketBuilder(paperSize: _config.paperSize);
     _loadFromPreferences();
+  }
+
+  void dispose() {
+    _stopReconnectMonitor();
+  }
+
+  void _stopReconnectMonitor() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+  }
+
+  void _ensureReconnectMonitor() {
+    if (_pendingLastFailedTicket == null) {
+      _stopReconnectMonitor();
+      return;
+    }
+    if (_reconnectTimer != null && _reconnectTimer!.isActive) return;
+    _reconnectTimer = Timer.periodic(reconnectPollInterval, (_) {
+      checkReconnectAndPrintLastPending();
+    });
+  }
+
+  void _storeOnlyLastFailedTicket(TicketPrintData ticketData, bool openCashDrawer) {
+    // Regla estricta: sobrescribe cualquier ticket fallido previo; nunca acumular cola.
+    _pendingLastFailedTicket = PendingPrintJob(
+      ticketData: ticketData,
+      openCashDrawer: openCashDrawer,
+      failedAt: DateTime.now(),
+    );
+    _ensureReconnectMonitor();
+  }
+
+  void clearPendingTicket() {
+    _pendingLastFailedTicket = null;
+    _stopReconnectMonitor();
+  }
+
+  Future<http.Response> _httpGet(Uri uri, Duration timeout) {
+    final client = _injectedHttpClient;
+    if (client != null) {
+      return client.get(uri).timeout(timeout);
+    }
+    return http.get(uri).timeout(timeout);
+  }
+
+  Future<http.Response> _httpPost(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Object body,
+    required Duration timeout,
+  }) {
+    final client = _injectedHttpClient;
+    if (client != null) {
+      return client.post(uri, headers: headers, body: body).timeout(timeout);
+    }
+    return http.post(uri, headers: headers, body: body).timeout(timeout);
   }
 
   Future<void> _loadFromPreferences() async {
@@ -158,16 +241,112 @@ class PrinterService {
     return [];
   }
 
-  /// Despacha la impresión física de un ticket de venta
+  /// Consulta el estado real en línea de la impresora en el backend Go sin encolar trabajos.
+  Future<bool> isPrinterOnline() async {
+    if (_config.type == PrinterConnectionType.disabled) return false;
+    if (_config.type == PrinterConnectionType.systemDialog) return true;
+
+    try {
+      final typeParam =
+          _config.type == PrinterConnectionType.windowsSpooler ? 'windows_spooler' : 'network';
+      final uri = Uri.parse('$effectiveBackendUrl/api/v1/printer/status').replace(
+        queryParameters: {
+          'type': typeParam,
+          'name': _config.printerName,
+          'address': _config.address,
+          'port': _config.port.toString(),
+        },
+      );
+      final resp = await _httpGet(uri, const Duration(seconds: 3));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        if (data is Map && data['online'] == true) {
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Verifica si la impresora se reconectó; si es así, imprime ÚNICAMENTE el último ticket
+  /// pendiente guardado y limpia el estado pendiente.
+  Future<PrintResult?> checkReconnectAndPrintLastPending() async {
+    if (_isFlushingPending) return null;
+    final pending = _pendingLastFailedTicket;
+    if (pending == null) {
+      _stopReconnectMonitor();
+      return null;
+    }
+
+    _isFlushingPending = true;
+    try {
+      final online = await isPrinterOnline();
+      if (!online) return null;
+
+      // Extraer y limpiar antes de enviar para evitar reimpresiones concurrentes
+      final jobToPrint = _pendingLastFailedTicket;
+      if (jobToPrint == null) {
+        _stopReconnectMonitor();
+        return null;
+      }
+      _pendingLastFailedTicket = null;
+      _stopReconnectMonitor();
+
+      final result = await _sendTicketToBackend(
+        jobToPrint.ticketData,
+        openCashDrawer: jobToPrint.openCashDrawer,
+        skipOnlinePrecheck: true,
+      );
+
+      if (!result.success && result.offline && _pendingLastFailedTicket == null) {
+        // Si volvió a desconectarse a mitad del envío y no llegó otro ticket más nuevo, reponer solo este
+        _storeOnlyLastFailedTicket(jobToPrint.ticketData, jobToPrint.openCashDrawer);
+      }
+      return result;
+    } finally {
+      _isFlushingPending = false;
+    }
+  }
+
+  /// Despacha la impresión física de un ticket de venta.
+  /// - Si la impresora está desconectada, NO envía el trabajo al spooler del SO.
+  /// - Guarda únicamente el último ticket fallido (sobrescribiendo anteriores) para imprimirlo al reconectar.
   Future<PrintResult> printSaleTicketAsync(
     TicketPrintData ticketData, {
     bool openCashDrawer = false,
   }) async {
-    // Sincronizar siempre el ancho de papel con la Fuente Única de Verdad (BusinessConfig)
+    final result = await _sendTicketToBackend(
+      ticketData,
+      openCashDrawer: openCashDrawer,
+      skipOnlinePrecheck: false,
+    );
+
+    if (result.success) {
+      // Impresión directa exitosa: no dejar tickets viejos pendientes
+      clearPendingTicket();
+    } else if (result.offline) {
+      _storeOnlyLastFailedTicket(ticketData, openCashDrawer);
+    }
+
+    return result;
+  }
+
+  Future<PrintResult> _sendTicketToBackend(
+    TicketPrintData ticketData, {
+    required bool openCashDrawer,
+    required bool skipOnlinePrecheck,
+  }) async {
+    // Sincronizar siempre el ancho de papel y tabla de códigos ESC/POS con BusinessConfig
     final PaperSize activePaperSize =
         BusinessConfig.current.ticketAnchoPapel == '58mm' ? PaperSize.mm58 : PaperSize.mm80;
-    if (_builder.paperSize != activePaperSize) {
-      _builder = EscPosTicketBuilder(paperSize: activePaperSize);
+    final EscPosCodePage activeCodePage = EscPosCodePage.fromKey(
+      ticketData.codePage ?? BusinessConfig.current.ticketCodePage,
+    );
+    if (_builder.paperSize != activePaperSize || _builder.codePage != activeCodePage) {
+      _builder = EscPosTicketBuilder(
+        paperSize: activePaperSize,
+        codePage: activeCodePage,
+      );
     }
 
     final plainText = _builder.buildPlainText(ticketData);
@@ -188,6 +367,19 @@ class PrinterService {
       );
     }
 
+    // Regla anti-acumulación: comprobar estado online ANTES de enviar al spooler del SO
+    if (!skipOnlinePrecheck) {
+      final online = await isPrinterOnline();
+      if (!online) {
+        return PrintResult(
+          success: false,
+          offline: true,
+          message: 'Impresora desconectada (se guardó solo el último ticket pendiente)',
+          plainTextTicket: plainText,
+        );
+      }
+    }
+
     // Impresión física vía Backend en Go
     try {
       final bytes = _builder.buildTicket(ticketData, openCashDrawer: openCashDrawer);
@@ -203,11 +395,12 @@ class PrinterService {
       };
 
       final uri = Uri.parse('$effectiveBackendUrl/api/v1/print');
-      final resp = await http.post(
+      final resp = await _httpPost(
         uri,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(payload),
-      ).timeout(const Duration(seconds: 6));
+        timeout: const Duration(seconds: 6),
+      );
 
       if (resp.statusCode == 200) {
         final target = _config.type == PrinterConnectionType.windowsSpooler
@@ -219,10 +412,18 @@ class PrinterService {
           plainTextTicket: plainText,
         );
       } else {
-        final errBody = jsonDecode(resp.body);
-        final msg = errBody['message'] ?? 'Impresora desconectada';
+        bool isOffline = resp.statusCode == 503;
+        String msg = 'Impresora desconectada';
+        try {
+          final errBody = jsonDecode(resp.body);
+          if (errBody is Map) {
+            if (errBody['offline'] == true) isOffline = true;
+            if (errBody['message'] != null) msg = errBody['message'].toString();
+          }
+        } catch (_) {}
         return PrintResult(
           success: false,
+          offline: isOffline,
           message: 'Impresora desconectada ($msg)',
           plainTextTicket: plainText,
         );
@@ -230,6 +431,7 @@ class PrinterService {
     } catch (e) {
       return PrintResult(
         success: false,
+        offline: true,
         message: 'Impresora desconectada',
         plainTextTicket: plainText,
       );
@@ -254,7 +456,7 @@ class PrinterService {
   /// Consulta el inventario de hardware POS (impresoras y puertos serie)
   Future<Map<String, dynamic>> getDetectedDevices() async {
     try {
-      final res = await http.get(Uri.parse('$effectiveBackendUrl/api/v1/devices')).timeout(const Duration(seconds: 4));
+      final res = await _httpGet(Uri.parse('$effectiveBackendUrl/api/v1/devices'), const Duration(seconds: 4));
       if (res.statusCode == 200) {
         return jsonDecode(res.body) as Map<String, dynamic>;
       }
@@ -262,41 +464,6 @@ class PrinterService {
       debugPrint('[PrinterService] Error consultando /api/v1/devices: $e');
     }
     return {'success': false, 'printers': <String>[], 'serial_ports': <String>[]};
-  }
-
-  /// Imprime una página de prueba con los datos reales configurados del negocio
-  Future<PrintResult> printTestPage() async {
-    final cfg = await BusinessConfig.ensureLoaded();
-    final testData = TicketPrintData.fromBusinessConfig(
-      config: cfg,
-      mensajeSuperiorOverride: cfg.ticketHeader.isNotEmpty
-          ? cfg.ticketHeader
-          : 'PRUEBA DE IMPRESORA TÉRMICA',
-      folio: 'TEST-${DateTime.now().millisecondsSinceEpoch % 10000}',
-      fecha: DateTime.now(),
-      cajero: 'Administrador',
-      turnoId: 'PRUEBA',
-      items: [
-        SaleDetailItem(
-          id: 'test-1',
-          productoId: 'LLV-TEST',
-          nombre: 'Prueba Llave Térmica ${cfg.ticketAnchoPapel}',
-          descripcion: 'Artículo de verificación de formato',
-          cantidad: 1.0,
-          precioHistorico: 25.0,
-          costoHistorico: 10.0,
-          descuentoLinea: 0.0,
-          totalLinea: 25.0,
-        ),
-      ],
-      subtotal: 25.0,
-      descuentoTotal: 0.0,
-      total: 25.0,
-      pagos: [PaymentMethodBreakdown(metodo: 'Prueba', monto: 25.0)],
-      cambio: 0.0,
-    );
-
-    return await printSaleTicketAsync(testData, openCashDrawer: false);
   }
 
   /// Muestra una notificación sutil y discreta del resultado de impresión sin banners intrusivos
@@ -445,9 +612,11 @@ class PrinterService {
                       plainText,
                       softWrap: false,
                       style: TextStyle(
-                        fontFamily: 'Courier',
+                        fontFamily: BusinessConfig.current.ticketFontFamily == 'Consola'
+                            ? 'Consolas'
+                            : 'Courier',
                         fontFamilyFallback: const ['monospace'],
-                        fontSize: isCompact ? 11.5 : 12.0,
+                        fontSize: _previewFontSize(isCompact),
                         height: 1.3,
                         color: Colors.black87,
                       ),
@@ -458,6 +627,23 @@ class PrinterService {
             ),
           ),
           actions: [
+            TextButton.icon(
+              icon: const Icon(Icons.copy, size: 16),
+              label: const Text('Copiar'),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: plainText));
+                if (ctx.mounted) {
+                  ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+                    const SnackBar(
+                      content: Text('Ticket copiado al portapapeles'),
+                      backgroundColor: Color(0xFF2E7D32),
+                      duration: Duration(seconds: 2),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                }
+              },
+            ),
             if (!isCompact)
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
@@ -480,5 +666,20 @@ class PrinterService {
         );
       },
     );
+  }
+
+  static double _previewFontSize(bool isCompact) {
+    final sizeCfg = BusinessConfig.current.ticketFontSize;
+    switch (sizeCfg) {
+      case 'Pequeña':
+        return isCompact ? 10.5 : 11.0;
+      case 'Mediana':
+        return isCompact ? 12.0 : 12.8;
+      case 'Grande':
+        return isCompact ? 12.5 : 13.5;
+      case 'Normal':
+      default:
+        return isCompact ? 11.5 : 12.0;
+    }
   }
 }

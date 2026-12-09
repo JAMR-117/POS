@@ -11,6 +11,8 @@ class ShiftController extends ChangeNotifier {
   ShiftRecord? _currentShift;
   ShiftSummary? _currentSummary;
   bool _isLoading = false;
+  bool _isOpeningShift = false;
+  bool _isClosingShift = false;
   bool _isCheckingAutoClose = false;
   String? _errorMessage;
 
@@ -19,6 +21,9 @@ class ShiftController extends ChangeNotifier {
   bool get hasActiveShift => _currentShift != null && _currentShift!.estado == 'abierto';
   String get activeShiftId => _currentShift?.id ?? '';
   bool get isLoading => _isLoading;
+  bool get isOpeningShift => _isOpeningShift;
+  bool get isClosingShift => _isClosingShift;
+  bool get isCheckingAutoClose => _isCheckingAutoClose;
   String? get errorMessage => _errorMessage;
 
   /// Verifica si existe un turno abierto de un día operativo anterior y,
@@ -28,7 +33,7 @@ class ShiftController extends ChangeNotifier {
     bool? enabledOverride,
     int? cutoffHourOverride,
   }) async {
-    if (_isCheckingAutoClose) return null;
+    if (_isCheckingAutoClose || _isClosingShift) return null;
     _isCheckingAutoClose = true;
     try {
       final result = await _shiftRepository.checkAndRunAutoCloseIfNeeded(
@@ -78,6 +83,8 @@ class ShiftController extends ChangeNotifier {
 
   /// Abre un nuevo turno de caja con fondo inicial
   Future<void> openShift({required String usuarioId, required double montoInicial}) async {
+    if (_isOpeningShift) return;
+    _isOpeningShift = true;
     _setLoading(true);
     try {
       _currentShift = await _shiftRepository.openShift(
@@ -90,6 +97,7 @@ class ShiftController extends ChangeNotifier {
       _errorMessage = e.toString();
       rethrow;
     } finally {
+      _isOpeningShift = false;
       _setLoading(false);
     }
   }
@@ -120,16 +128,19 @@ class ShiftController extends ChangeNotifier {
     }
   }
 
-  /// Ejecuta el cierre contable Z del turno
+  /// Ejecuta el cierre contable Z del turno con candado anti-duplicado
   Future<void> closeShiftCorteZ(double efectivoDeclarado) async {
+    if (_isClosingShift || _isCheckingAutoClose) return;
     if (!hasActiveShift) {
       throw Exception('No hay ningún turno abierto para cerrar.');
     }
 
+    _isClosingShift = true;
     _setLoading(true);
     try {
+      final targetShiftId = activeShiftId;
       await _shiftRepository.closeShiftCorteZ(
-        shiftId: activeShiftId,
+        shiftId: targetShiftId,
         efectivoContado: efectivoDeclarado,
       );
       _currentShift = null;
@@ -139,6 +150,7 @@ class ShiftController extends ChangeNotifier {
       _errorMessage = e.toString();
       rethrow;
     } finally {
+      _isClosingShift = false;
       _setLoading(false);
     }
   }

@@ -16,17 +16,20 @@ import 'open_shift_dialog.dart';
 class ShiftCutDialog extends StatefulWidget {
   final ShiftController shiftController;
   final PrinterService? printerService;
+  final String? currentUserName;
 
   const ShiftCutDialog({
     super.key,
     required this.shiftController,
     this.printerService,
+    this.currentUserName,
   });
 
   static Future<void> show(
     BuildContext context,
     ShiftController controller, {
     PrinterService? printerService,
+    String? currentUserName,
   }) async {
     await showDialog(
       context: context,
@@ -34,6 +37,7 @@ class ShiftCutDialog extends StatefulWidget {
       builder: (_) => ShiftCutDialog(
         shiftController: controller,
         printerService: printerService,
+        currentUserName: currentUserName,
       ),
     );
   }
@@ -104,6 +108,29 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
 
   double get _countedCash => double.tryParse(_cashCountedController.text.trim()) ?? 0.0;
 
+  String get _resolvedCurrentUserLabel {
+    final passed = widget.currentUserName?.trim() ?? '';
+    if (passed.isNotEmpty && passed.toLowerCase() != 'cajero-principal') {
+      return passed;
+    }
+    final activeShift = widget.shiftController.currentShift;
+    if (activeShift != null) {
+      return activeShift.displayUserName;
+    }
+    return 'Cajero Principal';
+  }
+
+  String _resolveActiveShiftCashierLabel(ShiftRecord activeShift) {
+    final passed = widget.currentUserName?.trim() ?? '';
+    final rawId = activeShift.usuarioId.trim().toLowerCase();
+    if ((rawId.isEmpty || rawId == 'cajero-principal') &&
+        passed.isNotEmpty &&
+        passed.toLowerCase() != 'cajero-principal') {
+      return passed;
+    }
+    return activeShift.displayUserName;
+  }
+
   Future<void> _handlePrintCorteX() async {
     final summary = widget.shiftController.currentSummary;
     if (summary == null) return;
@@ -126,7 +153,9 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
       mensajeSuperiorOverride: '*** ARQUEO DE CAJA EN VIVO (CORTE X) ***',
       folio: 'CORTE-X-${now.millisecondsSinceEpoch.toString().safeSub(6)}',
       fecha: now,
-      cajero: widget.shiftController.currentShift?.usuarioId ?? 'Caja 1',
+      cajero: widget.shiftController.currentShift != null
+          ? _resolveActiveShiftCashierLabel(widget.shiftController.currentShift!)
+          : _resolvedCurrentUserLabel,
       turnoId: summary.shiftId,
       clienteNombre: 'AUDITORÍA INTERNA DE CAJA',
       items: [
@@ -183,7 +212,12 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
 
   Future<void> _handleCloseShiftZ() async {
     final summary = widget.shiftController.currentSummary;
-    if (summary == null || _isProcessing) return;
+    if (summary == null ||
+        _isProcessing ||
+        widget.shiftController.isClosingShift ||
+        widget.shiftController.isCheckingAutoClose) {
+      return;
+    }
 
     final discrepancy = _countedCash - summary.totalEfectivoEsperado;
     final discrepancyText = discrepancy == 0
@@ -194,39 +228,50 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
 
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: Color(0xFFD32F2F)),
-            SizedBox(width: 8),
-            Text('Confirmación de Cierre Z', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          ],
-        ),
-        content: Text(
-          '¿Está seguro de cerrar el turno de caja de forma definitiva?\n\n'
-          '• Efectivo esperado en cajón: \$${summary.totalEfectivoEsperado.toStringAsFixed(2)}\n'
-          '• Efectivo contado físicamente: \$${_countedCash.toStringAsFixed(2)}\n'
-          '• Resultado de Arqueo: $discrepancyText\n\n'
-          'Esta operación sella el turno e inserta el evento de sincronización contable.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFD32F2F),
-              foregroundColor: Colors.white,
+      barrierDismissible: false,
+      builder: (ctx) {
+        bool confirmLocked = false;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Color(0xFFD32F2F)),
+                SizedBox(width: 8),
+                Text('Confirmación de Cierre Z', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              ],
             ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Confirmar y Cerrar Turno'),
+            content: Text(
+              '¿Está seguro de cerrar el turno de caja de forma definitiva?\n\n'
+              '• Efectivo esperado en cajón: \$${summary.totalEfectivoEsperado.toStringAsFixed(2)}\n'
+              '• Efectivo contado físicamente: \$${_countedCash.toStringAsFixed(2)}\n'
+              '• Resultado de Arqueo: $discrepancyText\n\n'
+              'Esta operación sella el turno e inserta el evento de sincronización contable.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: confirmLocked ? null : () => Navigator.pop(ctx, false),
+                child: const Text('Cancelar'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFD32F2F),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: confirmLocked
+                    ? null
+                    : () {
+                        setDialogState(() => confirmLocked = true);
+                        Navigator.pop(ctx, true);
+                      },
+                child: const Text('Confirmar y Cerrar Turno'),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
 
-    if (confirm != true) return;
+    if (confirm != true || _isProcessing || widget.shiftController.isClosingShift) return;
 
     setState(() {
       _isProcessing = true;
@@ -303,8 +348,8 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                           ),
                           Text(
                             activeShift != null
-                                ? 'Turno Activo ID: ${activeShift.id.safePrefix(8)} | Cajero: ${activeShift.usuarioId}'
-                                : 'Modo Auditoría / Consolidado del Día',
+                                ? 'Turno Activo ID: ${activeShift.id.safePrefix(8)} | Cajero: ${_resolveActiveShiftCashierLabel(activeShift)}'
+                                : 'Modo Auditoría / Consolidado del Día | Usuario: $_resolvedCurrentUserLabel',
                             style: const TextStyle(color: Colors.white70, fontSize: 11),
                           ),
                         ],
@@ -393,7 +438,11 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                                         label: const Text('Abrir Turno', style: TextStyle(fontSize: 11)),
                                         onPressed: () {
                                           Navigator.of(context).pop();
-                                          OpenShiftDialog.show(context, widget.shiftController);
+                                          OpenShiftDialog.show(
+                                            context,
+                                            widget.shiftController,
+                                            usuarioId: _resolvedCurrentUserLabel,
+                                          );
                                         },
                                       ),
                                     ],
@@ -495,7 +544,7 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      'Corte ${s.tipoCorte} • ${s.usuarioId}',
+                      'Corte ${s.tipoCorte} • ${s.displayUserName}',
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1F4E79)),
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -590,7 +639,11 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
               label: const Text('➕ Abrir Nuevo Turno de Caja'),
               onPressed: () {
                 Navigator.of(context).pop();
-                OpenShiftDialog.show(context, widget.shiftController);
+                OpenShiftDialog.show(
+                  context,
+                  widget.shiftController,
+                  usuarioId: _resolvedCurrentUserLabel,
+                );
               },
             ),
           ],
@@ -797,7 +850,11 @@ class _ShiftCutDialogState extends State<ShiftCutDialog> with SingleTickerProvid
                 label: const Text('➕ Abrir Turno de Cajero'),
                 onPressed: () {
                   Navigator.of(context).pop();
-                  OpenShiftDialog.show(context, widget.shiftController);
+                  OpenShiftDialog.show(
+                    context,
+                    widget.shiftController,
+                    usuarioId: _resolvedCurrentUserLabel,
+                  );
                 },
               ),
             ],

@@ -33,6 +33,7 @@ class BusinessConfig {
   final String ticketAnchoPapel; // '80mm' | '58mm'
   final String ticketFontFamily; // 'Fuente A' | 'Fuente B' | 'Monospace' | 'Consola'
   final String ticketFontSize; // 'Pequeña' | 'Normal' | 'Mediana' | 'Grande'
+  final String ticketCodePage; // 'CP850' | 'WPC1252' | 'ASCII'
   final bool ticketMostrarLogo;
   final bool ticketMostrarNombre;
   final bool ticketMostrarContacto;
@@ -71,7 +72,7 @@ class BusinessConfig {
     this.negocioEmail = 'contacto@carprog.com',
     this.logoBase64,
     this.rutaGuardadoPdf = r'C:\POS\Cotizaciones',
-    this.mayoreoAutoEnabled = true,
+    this.mayoreoAutoEnabled = false,
     this.mayoreoUmbralGlobal = 5.0,
     this.creditoClientesHabilitado = true,
     this.redondeoHabilitado = true,
@@ -81,6 +82,7 @@ class BusinessConfig {
     this.ticketAnchoPapel = '80mm',
     this.ticketFontFamily = 'Fuente A',
     this.ticketFontSize = 'Normal',
+    this.ticketCodePage = 'CP850',
     this.ticketMostrarLogo = true,
     this.ticketMostrarNombre = true,
     this.ticketMostrarContacto = true,
@@ -137,6 +139,7 @@ class BusinessConfig {
     String? ticketAnchoPapel,
     String? ticketFontFamily,
     String? ticketFontSize,
+    String? ticketCodePage,
     bool? ticketMostrarLogo,
     bool? ticketMostrarNombre,
     bool? ticketMostrarContacto,
@@ -181,6 +184,7 @@ class BusinessConfig {
       ticketAnchoPapel: ticketAnchoPapel ?? this.ticketAnchoPapel,
       ticketFontFamily: ticketFontFamily ?? this.ticketFontFamily,
       ticketFontSize: ticketFontSize ?? this.ticketFontSize,
+      ticketCodePage: ticketCodePage ?? this.ticketCodePage,
       ticketMostrarLogo: ticketMostrarLogo ?? this.ticketMostrarLogo,
       ticketMostrarNombre: ticketMostrarNombre ?? this.ticketMostrarNombre,
       ticketMostrarContacto: ticketMostrarContacto ?? this.ticketMostrarContacto,
@@ -224,8 +228,12 @@ class BusinessConfig {
         negocioEmail: config['negocio_email'] ?? prefs.getString('negocio_email') ?? 'contacto@carprog.com',
         logoBase64: config['logo_base64'] ?? prefs.getString('logo_base64'),
         rutaGuardadoPdf: config['ruta_guardado_pdf'] ?? prefs.getString('ruta_guardado_pdf') ?? r'C:\POS\Cotizaciones',
-        mayoreoAutoEnabled: config['mayoreo_auto_enabled'] != 'false',
-        mayoreoUmbralGlobal: double.tryParse(config['mayoreo_umbral_global'] ?? '') ?? 5.0,
+        mayoreoAutoEnabled: config.containsKey('mayoreo_auto_enabled')
+            ? config['mayoreo_auto_enabled'] == 'true'
+            : (prefs.getBool('mayoreo_auto_enabled') ?? false),
+        mayoreoUmbralGlobal: double.tryParse(config['mayoreo_umbral_global'] ?? '') ??
+            prefs.getDouble('mayoreo_umbral_global') ??
+            5.0,
         creditoClientesHabilitado: config['credito_clientes_habilitado'] != 'false',
         redondeoHabilitado: config['redondeo_habilitado'] != 'false',
         ticketHeader: config['ticket_header'] ?? prefs.getString('ticket_header') ?? '¡GRACIAS POR SU PREFERENCIA!',
@@ -234,6 +242,7 @@ class BusinessConfig {
         ticketAnchoPapel: config['ticket_ancho_papel'] ?? prefs.getString('ticket_ancho_papel') ?? '80mm',
         ticketFontFamily: config['ticket_font_family'] ?? prefs.getString('ticket_font_family') ?? 'Fuente A',
         ticketFontSize: config['ticket_font_size'] ?? prefs.getString('ticket_font_size') ?? 'Normal',
+        ticketCodePage: config['ticket_code_page'] ?? prefs.getString('ticket_code_page') ?? 'CP850',
         ticketMostrarLogo: config['ticket_mostrar_logo'] != 'false',
         ticketMostrarNombre: config['ticket_mostrar_nombre'] != 'false',
         ticketMostrarContacto: config['ticket_mostrar_contacto'] != 'false',
@@ -293,6 +302,7 @@ class BusinessConfig {
     await db.setConfig('ticket_ancho_papel', ticketAnchoPapel);
     await db.setConfig('ticket_font_family', ticketFontFamily);
     await db.setConfig('ticket_font_size', ticketFontSize);
+    await db.setConfig('ticket_code_page', ticketCodePage);
     await db.setConfig('ticket_mostrar_logo', ticketMostrarLogo.toString());
     await db.setConfig('ticket_mostrar_nombre', ticketMostrarNombre.toString());
     await db.setConfig('ticket_mostrar_contacto', ticketMostrarContacto.toString());
@@ -329,6 +339,8 @@ class BusinessConfig {
     await prefs.setString('negocio_email', negocioEmail);
     await prefs.setString('logo_base64', logoBase64 ?? '');
     await prefs.setString('ruta_guardado_pdf', rutaGuardadoPdf);
+    await prefs.setBool('mayoreo_auto_enabled', mayoreoAutoEnabled);
+    await prefs.setDouble('mayoreo_umbral_global', mayoreoUmbralGlobal);
     await prefs.setBool('credito_clientes_habilitado', creditoClientesHabilitado);
     await prefs.setBool('redondeo_habilitado', redondeoHabilitado);
     await prefs.setString('ticket_header', ticketHeader);
@@ -337,6 +349,7 @@ class BusinessConfig {
     await prefs.setString('ticket_ancho_papel', ticketAnchoPapel);
     await prefs.setString('ticket_font_family', ticketFontFamily);
     await prefs.setString('ticket_font_size', ticketFontSize);
+    await prefs.setString('ticket_code_page', ticketCodePage);
 
     current = this;
     _hasLoaded = true;

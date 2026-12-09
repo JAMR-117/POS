@@ -12,10 +12,14 @@ import 'models.dart';
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
+  static Future<Database>? _initFuture;
+  static Future<void>? _bootstrapFuture;
   static int _movSeq = 0;
 
   static void setTestDatabase(Database? db) {
     _database = db;
+    _initFuture = null;
+    _bootstrapFuture = null;
   }
 
   DatabaseHelper._init();
@@ -23,8 +27,39 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('pos_local.db');
-    return _database!;
+    final inFlight = _initFuture;
+    if (inFlight != null) return inFlight;
+
+    final future = _initDB('pos_local.db');
+    _initFuture = future;
+    try {
+      final db = await future;
+      _database = db;
+      _scheduleBackgroundBootstrap(db);
+      return db;
+    } catch (e) {
+      _initFuture = null;
+      rethrow;
+    }
+  }
+
+  /// Lanza la migración inicial de catálogo/clientes/histórico en segundo plano
+  /// para que openDatabase() y la pantalla de arranque terminen en < 1 segundo.
+  void _scheduleBackgroundBootstrap(Database db) {
+    if (_bootstrapFuture != null) return;
+    _bootstrapFuture = Future<void>.microtask(() async {
+      try {
+        if (!db.isOpen) return;
+        await _autoBootstrapData(db);
+      } catch (_) {}
+    });
+  }
+
+  /// Permite esperar explícitamente la carga diferida de catálogo (útil en pruebas).
+  Future<void> ensureCatalogBootstrapped() async {
+    final db = await database;
+    _scheduleBackgroundBootstrap(db);
+    await _bootstrapFuture;
   }
 
   Future<Database> _initDB(String filePath) async {
@@ -69,8 +104,9 @@ class DatabaseHelper {
         await db.execute("ALTER TABLE cortes_caja ADD COLUMN cierre_automatico INTEGER NOT NULL DEFAULT 0;");
       }
     } catch (_) {}
-    // Auto-bootstrap silencioso de catálogo migrado y clientes
-    await _autoBootstrapData(db);
+    // Las columnas analíticas rápidas se garantizan aquí; la importación masiva
+    // de CSV/JSON se ejecuta de forma diferida en _scheduleBackgroundBootstrap(db)
+    // para no bloquear la pantalla de carga inicial.
   }
 
   Future<void> _createDB(Database db, int version) async {
@@ -515,7 +551,7 @@ class DatabaseHelper {
             }
             await cleanBatch.commit(noResult: true);
 
-            await setMetadata('catalog_v5_cleaned', 'true');
+            await _setMetadataOnDb(db, 'catalog_v5_cleaned', 'true');
           }
         }
       }
@@ -796,6 +832,11 @@ class DatabaseHelper {
 
   Future<void> setMetadata(String key, String value) async {
     final db = await database;
+    await _setMetadataOnDb(db, key, value);
+  }
+
+  /// Escribe en app_metadata usando una instancia [db] ya abierta (seguro dentro de onOpen/onCreate).
+  Future<void> _setMetadataOnDb(DatabaseExecutor db, String key, String value) async {
     final isoNow = DateTime.now().toUtc().toIso8601String();
     final updated = await db.update(
       'app_metadata',
@@ -866,6 +907,8 @@ class DatabaseHelper {
 
   Future<void> close() async {
     final db = _database;
+    _initFuture = null;
+    _bootstrapFuture = null;
     if (db != null) {
       await db.close();
       _database = null;

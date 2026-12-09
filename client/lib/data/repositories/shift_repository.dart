@@ -10,6 +10,7 @@ class ShiftRecord {
   final String id;
   final int? folioCorte;
   final String usuarioId;
+  final String? usuarioNombre;
   final double montoInicial;
   final double montoVentasEfectivo;
   final double montoVentasTarjeta;
@@ -26,6 +27,7 @@ class ShiftRecord {
     required this.id,
     this.folioCorte,
     required this.usuarioId,
+    this.usuarioNombre,
     required this.montoInicial,
     required this.montoVentasEfectivo,
     required this.montoVentasTarjeta,
@@ -39,6 +41,26 @@ class ShiftRecord {
     this.cierreAutomatico = false,
   });
 
+  /// Nombre legible del usuario/cajero para UI e historial de cortes.
+  String get displayUserName => formatUserDisplayName(usuarioId, resolvedName: usuarioNombre);
+
+  static String formatUserDisplayName(String rawUsuarioId, {String? resolvedName}) {
+    final cleanResolved = resolvedName?.trim() ?? '';
+    if (cleanResolved.isNotEmpty) return cleanResolved;
+    final raw = rawUsuarioId.trim();
+    switch (raw.toLowerCase()) {
+      case 'admin-001':
+        return 'Administrador Principal';
+      case 'cajero-001':
+        return 'Caja 1';
+      case 'cajero-principal':
+      case '':
+        return 'Cajero Principal';
+      default:
+        return raw;
+    }
+  }
+
   factory ShiftRecord.fromMap(Map<String, dynamic> map) {
     final rawAuto = map['cierre_automatico'];
     final isAuto = rawAuto == 1 || rawAuto == true;
@@ -46,6 +68,7 @@ class ShiftRecord {
       id: map['id'] as String,
       folioCorte: map['folio_corte'] as int?,
       usuarioId: map['usuario_id'] as String,
+      usuarioNombre: map['usuario_nombre'] as String?,
       montoInicial: (map['monto_inicial'] as num).toDouble(),
       montoVentasEfectivo: (map['monto_ventas_efectivo'] as num).toDouble(),
       montoVentasTarjeta: (map['monto_ventas_tarjeta'] as num).toDouble(),
@@ -109,9 +132,30 @@ class ShiftSummary {
 
 class ShiftRepository {
   final DatabaseHelper _dbHelper;
+  bool _isOpeningShift = false;
+  bool _isClosingShift = false;
+  bool _isCheckingAutoClose = false;
 
   ShiftRepository({DatabaseHelper? dbHelper})
       : _dbHelper = dbHelper ?? DatabaseHelper.instance;
+
+  /// Carga un mapa seguro de usuario_id -> nombre legible (si la tabla usuarios existe).
+  Future<Map<String, String>> _loadUserDisplayNames(Database db) async {
+    final Map<String, String> names = {};
+    try {
+      final rows = await db.query('usuarios', columns: ['id', 'nombre']);
+      for (final r in rows) {
+        final id = (r['id'] as String?)?.trim() ?? '';
+        final nombre = (r['nombre'] as String?)?.trim() ?? '';
+        if (id.isNotEmpty && nombre.isNotEmpty) {
+          names[id] = nombre;
+        }
+      }
+    } catch (_) {
+      // En bases mínimas de pruebas unitarias la tabla usuarios puede no existir.
+    }
+    return names;
+  }
 
   /// Obtiene el turno activo si existe
   Future<ShiftRecord?> getActiveShift() async {
@@ -124,7 +168,13 @@ class ShiftRepository {
     );
 
     if (results.isNotEmpty) {
-      return ShiftRecord.fromMap(results.first);
+      final userNames = await _loadUserDisplayNames(db);
+      final row = Map<String, dynamic>.from(results.first);
+      final uid = row['usuario_id'] as String? ?? '';
+      if (userNames.containsKey(uid)) {
+        row['usuario_nombre'] = userNames[uid];
+      }
+      return ShiftRecord.fromMap(row);
     }
     return null;
   }
@@ -134,74 +184,86 @@ class ShiftRepository {
     required String usuarioId,
     required double montoInicial,
   }) async {
-    final db = await _dbHelper.database;
-    final shiftId = _generateUUID();
-    final nowIso = DateTime.now().toUtc().toIso8601String();
-
-    final active = await getActiveShift();
-    if (active != null) {
-      throw Exception('Ya existe un turno abierto (${active.id}). Debe cerrarlo antes de iniciar otro.');
+    if (_isOpeningShift) {
+      throw Exception('Ya existe una apertura de turno en proceso.');
     }
+    _isOpeningShift = true;
+    try {
+      final db = await _dbHelper.database;
+      final shiftId = _generateUUID();
+      final nowIso = DateTime.now().toUtc().toIso8601String();
 
-    final newShift = ShiftRecord(
-      id: shiftId,
-      usuarioId: usuarioId,
-      montoInicial: _roundTo2(montoInicial),
-      montoVentasEfectivo: 0.0,
-      montoVentasTarjeta: 0.0,
-      montoVentasOtros: 0.0,
-      montoRetiros: 0.0,
-      tipoCorte: 'X',
-      discrepancia: 0.0,
-      fechaApertura: DateTime.parse(nowIso),
-      estado: 'abierto',
-    );
+      final active = await getActiveShift();
+      if (active != null) {
+        throw Exception('Ya existe un turno abierto (${active.id}). Debe cerrarlo antes de iniciar otro.');
+      }
 
-    await db.transaction((txn) async {
-      await txn.insert(
-        'cortes_caja',
-        {
-          'id': newShift.id,
-          'folio_corte': null,
+      final userNames = await _loadUserDisplayNames(db);
+      final resolvedName = userNames[usuarioId];
+
+      final newShift = ShiftRecord(
+        id: shiftId,
+        usuarioId: usuarioId,
+        usuarioNombre: resolvedName,
+        montoInicial: _roundTo2(montoInicial),
+        montoVentasEfectivo: 0.0,
+        montoVentasTarjeta: 0.0,
+        montoVentasOtros: 0.0,
+        montoRetiros: 0.0,
+        tipoCorte: 'X',
+        discrepancia: 0.0,
+        fechaApertura: DateTime.parse(nowIso),
+        estado: 'abierto',
+      );
+
+      await db.transaction((txn) async {
+        await txn.insert(
+          'cortes_caja',
+          {
+            'id': newShift.id,
+            'folio_corte': null,
+            'usuario_id': newShift.usuarioId,
+            'monto_inicial': newShift.montoInicial,
+            'monto_ventas_efectivo': 0.0,
+            'monto_ventas_tarjeta': 0.0,
+            'monto_ventas_otros': 0.0,
+            'monto_retiros': 0.0,
+            'tipo_corte': 'X',
+            'discrepancia': 0.0,
+            'fecha_apertura': nowIso,
+            'fecha_cierre': null,
+            'estado': 'abierto',
+          },
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
+
+        final outboxPayload = jsonEncode({
+          'corte_caja_id': newShift.id,
           'usuario_id': newShift.usuarioId,
           'monto_inicial': newShift.montoInicial,
-          'monto_ventas_efectivo': 0.0,
-          'monto_ventas_tarjeta': 0.0,
-          'monto_ventas_otros': 0.0,
-          'monto_retiros': 0.0,
-          'tipo_corte': 'X',
-          'discrepancia': 0.0,
           'fecha_apertura': nowIso,
-          'fecha_cierre': null,
-          'estado': 'abierto',
-        },
-        conflictAlgorithm: ConflictAlgorithm.abort,
-      );
+        });
 
-      final outboxPayload = jsonEncode({
-        'corte_caja_id': newShift.id,
-        'usuario_id': newShift.usuarioId,
-        'monto_inicial': newShift.montoInicial,
-        'fecha_apertura': nowIso,
+        await txn.insert(
+          'sync_queue',
+          {
+            'id': _generateUUID(),
+            'event_type': 'TURNO_ABIERTO',
+            'payload': outboxPayload,
+            'sync_status': 'pending',
+            'retry_count': 0,
+            'error_code': null,
+            'created_at': nowIso,
+            'synced_at': null,
+          },
+          conflictAlgorithm: ConflictAlgorithm.abort,
+        );
       });
 
-      await txn.insert(
-        'sync_queue',
-        {
-          'id': _generateUUID(),
-          'event_type': 'TURNO_ABIERTO',
-          'payload': outboxPayload,
-          'sync_status': 'pending',
-          'retry_count': 0,
-          'error_code': null,
-          'created_at': nowIso,
-          'synced_at': null,
-        },
-        conflictAlgorithm: ConflictAlgorithm.abort,
-      );
-    });
-
-    return newShift;
+      return newShift;
+    } finally {
+      _isOpeningShift = false;
+    }
   }
 
   /// Calcula en memoria/SQLite las ventas del turno leyendo pagos_desglose
@@ -472,17 +534,98 @@ class ShiftRepository {
     } catch (_) {}
   }
 
-  /// Lista los cortes de caja cerrados más recientes (para historial / detalle de cortes).
+  /// Limpia de forma segura filas duplicadas exactas en `cortes_caja` con la misma
+  /// fecha_apertura, fecha_cierre, usuario_id y montos en $0.00 (sin tocar anclas
+  /// históricas `CORTE-FDB-%` ni cortes referenciados en ventas/movimientos/abonos).
+  Future<int> cleanupDuplicateZeroClosedShifts() async {
+    final db = await _dbHelper.database;
+    return _cleanupDuplicateZeroClosedShifts(db);
+  }
+
+  Future<int> _cleanupDuplicateZeroClosedShifts(Database db) async {
+    int deleted = 0;
+    try {
+      final rows = await db.rawQuery('''
+        SELECT id, usuario_id, tipo_corte, fecha_apertura, fecha_cierre
+        FROM cortes_caja
+        WHERE estado = 'cerrado'
+          AND id NOT LIKE 'CORTE-FDB-%'
+          AND COALESCE(monto_ventas_efectivo, 0.0) = 0.0
+          AND COALESCE(monto_ventas_tarjeta, 0.0) = 0.0
+          AND COALESCE(monto_ventas_otros, 0.0) = 0.0
+          AND COALESCE(discrepancia, 0.0) = 0.0
+        ORDER BY rowid ASC
+      ''');
+
+      final Set<String> seenKeys = {};
+      for (final r in rows) {
+        final id = r['id'] as String;
+        final key =
+            '${r['usuario_id']}|${r['tipo_corte']}|${r['fecha_apertura']}|${r['fecha_cierre'] ?? ''}';
+        if (seenKeys.contains(key)) {
+          // Verificar que el duplicado no tenga ventas, movimientos ni abonos referenciados (FK RESTRICT)
+          final vCount = Sqflite.firstIntValue(await db.rawQuery(
+                'SELECT COUNT(*) FROM ventas WHERE corte_caja_id = ?',
+                [id],
+              )) ??
+              0;
+          final mCount = Sqflite.firstIntValue(await db.rawQuery(
+                'SELECT COUNT(*) FROM movimientos_caja WHERE corte_caja_id = ?',
+                [id],
+              )) ??
+              0;
+          int aCount = 0;
+          try {
+            aCount = Sqflite.firstIntValue(await db.rawQuery(
+                  'SELECT COUNT(*) FROM abonos_credito WHERE corte_caja_id = ?',
+                  [id],
+                )) ??
+                0;
+          } catch (_) {}
+
+          if (vCount == 0 && mCount == 0 && aCount == 0) {
+            deleted += await db.delete('cortes_caja', where: 'id = ?', whereArgs: [id]);
+          }
+        } else {
+          seenKeys.add(key);
+        }
+      }
+    } catch (_) {}
+    return deleted;
+  }
+
+  /// Lista los cortes de caja cerrados más recientes (para historial / detalle de cortes),
+  /// excluyendo anclas técnicas de migración (`CORTE-FDB-%`), deduplicando por `id` en SQL
+  /// y en memoria, y resolviendo el nombre legible del usuario/cajero.
   Future<List<ShiftRecord>> getRecentClosedShifts({int limit = 20}) async {
     final db = await _dbHelper.database;
     await _ensureAutoCloseColumn(db);
-    final rows = await db.query(
-      'cortes_caja',
-      where: "estado = 'cerrado'",
-      orderBy: 'fecha_cierre DESC, fecha_apertura DESC',
-      limit: limit,
-    );
-    return rows.map(ShiftRecord.fromMap).toList();
+    await _cleanupDuplicateZeroClosedShifts(db);
+
+    final userNames = await _loadUserDisplayNames(db);
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT c.*
+      FROM cortes_caja c
+      WHERE c.estado = 'cerrado'
+        AND c.id NOT LIKE 'CORTE-FDB-%'
+      GROUP BY c.id
+      ORDER BY c.fecha_cierre DESC, c.fecha_apertura DESC
+      LIMIT ?
+    ''', [limit]);
+
+    final Set<String> seenIds = {};
+    final List<ShiftRecord> deduped = [];
+    for (final raw in rows) {
+      final id = raw['id'] as String? ?? '';
+      if (id.isEmpty || !seenIds.add(id)) continue;
+      final row = Map<String, dynamic>.from(raw);
+      final uid = row['usuario_id'] as String? ?? '';
+      if (userNames.containsKey(uid)) {
+        row['usuario_nombre'] = userNames[uid];
+      }
+      deduped.add(ShiftRecord.fromMap(row));
+    }
+    return deduped;
   }
 
   /// Motor Offline-First de Cierre Automático por cambio de día operativo.
@@ -495,67 +638,82 @@ class ShiftRepository {
     bool? enabledOverride,
     int? cutoffHourOverride,
   }) async {
-    final settings = await ShiftAutoCloseConfigService.load();
-    final isEnabled = enabledOverride ?? settings.enabled;
-    final cutoffHour = (cutoffHourOverride ?? settings.cutoffHour).clamp(0, 23);
+    if (_isCheckingAutoClose || _isClosingShift) return null;
+    _isCheckingAutoClose = true;
+    try {
+      final settings = await ShiftAutoCloseConfigService.load();
+      final isEnabled = enabledOverride ?? settings.enabled;
+      final cutoffHour = (cutoffHourOverride ?? settings.cutoffHour).clamp(0, 23);
 
-    if (!isEnabled) return null;
+      if (!isEnabled) return null;
 
-    final activeShift = await getActiveShift();
-    if (activeShift == null) return null;
+      final activeShift = await getActiveShift();
+      if (activeShift == null) return null;
 
-    final nowLocal = (nowOverride ?? DateTime.now()).toLocal();
-    final openLocal = activeShift.fechaApertura.toLocal();
+      final nowLocal = (nowOverride ?? DateTime.now()).toLocal();
+      final openLocal = activeShift.fechaApertura.toLocal();
 
-    final openOperationalDay = ShiftAutoCloseConfigService.operationalDayFor(openLocal, cutoffHour);
-    final currentOperationalDay = ShiftAutoCloseConfigService.operationalDayFor(nowLocal, cutoffHour);
+      final openOperationalDay = ShiftAutoCloseConfigService.operationalDayFor(openLocal, cutoffHour);
+      final currentOperationalDay = ShiftAutoCloseConfigService.operationalDayFor(nowLocal, cutoffHour);
 
-    if (!openOperationalDay.isBefore(currentOperationalDay)) {
-      return null;
+      if (!openOperationalDay.isBefore(currentOperationalDay)) {
+        return null;
+      }
+
+      final summary = await getShiftSummary(activeShift.id);
+      await _closeShiftCorteZInternal(
+        shiftId: activeShift.id,
+        efectivoContado: summary.totalEfectivoEsperado,
+        cierreAutomatico: true,
+        closedAtOverride: nowLocal.toUtc(),
+      );
+
+      final closedShift = ShiftRecord(
+        id: activeShift.id,
+        folioCorte: activeShift.folioCorte,
+        usuarioId: activeShift.usuarioId,
+        usuarioNombre: activeShift.usuarioNombre,
+        montoInicial: activeShift.montoInicial,
+        montoVentasEfectivo: summary.ventasEfectivo,
+        montoVentasTarjeta: summary.ventasTarjeta,
+        montoVentasOtros: summary.ventasTransferencia,
+        montoRetiros: activeShift.montoRetiros,
+        tipoCorte: 'Z',
+        discrepancia: 0.0,
+        fechaApertura: activeShift.fechaApertura,
+        fechaCierre: nowLocal.toUtc(),
+        estado: 'cerrado',
+        cierreAutomatico: true,
+      );
+
+      return AutoCloseShiftResult(
+        closedShift: closedShift,
+        summary: summary,
+        closedAt: nowLocal,
+      );
+    } finally {
+      _isCheckingAutoClose = false;
     }
-
-    final summary = await getShiftSummary(activeShift.id);
-    await _closeShiftCorteZInternal(
-      shiftId: activeShift.id,
-      efectivoContado: summary.totalEfectivoEsperado,
-      cierreAutomatico: true,
-      closedAtOverride: nowLocal.toUtc(),
-    );
-
-    final closedShift = ShiftRecord(
-      id: activeShift.id,
-      folioCorte: activeShift.folioCorte,
-      usuarioId: activeShift.usuarioId,
-      montoInicial: activeShift.montoInicial,
-      montoVentasEfectivo: summary.ventasEfectivo,
-      montoVentasTarjeta: summary.ventasTarjeta,
-      montoVentasOtros: summary.ventasTransferencia,
-      montoRetiros: activeShift.montoRetiros,
-      tipoCorte: 'Z',
-      discrepancia: 0.0,
-      fechaApertura: activeShift.fechaApertura,
-      fechaCierre: nowLocal.toUtc(),
-      estado: 'cerrado',
-      cierreAutomatico: true,
-    );
-
-    return AutoCloseShiftResult(
-      closedShift: closedShift,
-      summary: summary,
-      closedAt: nowLocal,
-    );
   }
 
   /// Cierre atómico del turno (Corte Z) y generación del evento Outbox
   Future<void> closeShiftCorteZ({
     required String shiftId,
     required double efectivoContado,
-  }) {
-    return _closeShiftCorteZInternal(
-      shiftId: shiftId,
-      efectivoContado: efectivoContado,
-      cierreAutomatico: false,
-    );
+  }) async {
+    if (_isClosingShift || _isCheckingAutoClose) {
+      throw Exception('Ya existe un cierre de turno en proceso.');
+    }
+    _isClosingShift = true;
+    try {
+      await _closeShiftCorteZInternal(
+        shiftId: shiftId,
+        efectivoContado: efectivoContado,
+        cierreAutomatico: false,
+      );
+    } finally {
+      _isClosingShift = false;
+    }
   }
 
   Future<void> _closeShiftCorteZInternal({

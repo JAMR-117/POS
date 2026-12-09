@@ -176,10 +176,24 @@ class _PosScreenState extends State<PosScreen> {
       await _runAutoCloseCheckIfNeeded(promptOpenShift: false);
       await widget.shiftController.checkActiveShift();
       if (!widget.shiftController.hasActiveShift && mounted) {
-        await OpenShiftDialog.show(context, widget.shiftController);
+        await OpenShiftDialog.show(
+          context,
+          widget.shiftController,
+          usuarioId: _currentCashierLabel,
+        );
         if (mounted) _refocusSearch();
       }
     });
+  }
+
+  String get _currentCashierLabel {
+    final authName = widget.authController.currentUser?.nombre.trim() ?? '';
+    if (authName.isNotEmpty) return authName;
+    final propUser = widget.usuarioId.trim();
+    if (propUser.isNotEmpty && propUser.toLowerCase() != 'cajero-principal') {
+      return propUser;
+    }
+    return 'Cajero Principal';
   }
 
   Future<bool> _runAutoCloseCheckIfNeeded({required bool promptOpenShift}) async {
@@ -206,7 +220,11 @@ class _PosScreenState extends State<PosScreen> {
           );
 
         if (promptOpenShift && mounted) {
-          await OpenShiftDialog.show(context, widget.shiftController);
+          await OpenShiftDialog.show(
+            context,
+            widget.shiftController,
+            usuarioId: _currentCashierLabel,
+          );
           if (mounted) _refocusSearch();
         }
         return true;
@@ -600,7 +618,12 @@ class _PosScreenState extends State<PosScreen> {
   }
 
   void _openShiftCutModal() {
-    ShiftCutDialog.show(context, widget.shiftController, printerService: widget.printerService);
+    ShiftCutDialog.show(
+      context,
+      widget.shiftController,
+      printerService: widget.printerService,
+      currentUserName: _currentCashierLabel,
+    );
   }
 
   void _openInventoryView() {
@@ -697,13 +720,18 @@ class _PosScreenState extends State<PosScreen> {
     if (!mounted) return;
 
     if (!widget.shiftController.hasActiveShift) {
-      final opened = await OpenShiftDialog.show(context, widget.shiftController);
+      final opened = await OpenShiftDialog.show(
+        context,
+        widget.shiftController,
+        usuarioId: _currentCashierLabel,
+      );
       if (!opened) return;
     }
 
     if (!mounted) return;
 
     final currentItemsSnapshot = List<SaleDetailItem>.from(widget.cartController.items);
+    final currentClientNameSnapshot = widget.cartController.selectedClientName;
     final currentSubtotal = widget.cartController.subtotal;
     final currentDescuento = widget.cartController.descuentoTotal;
     final currentTotalBeforeCheckout = widget.cartController.total;
@@ -727,7 +755,9 @@ class _PosScreenState extends State<PosScreen> {
         ),
       );
 
-      final folioTicket = 'TK-${DateTime.now().millisecondsSinceEpoch.toString().safeSub(7)}';
+      final folioTicket = (checkoutResult.folioTicket != null && checkoutResult.folioTicket!.trim().isNotEmpty)
+          ? checkoutResult.folioTicket!.trim()
+          : 'TK-${DateTime.now().millisecondsSinceEpoch.toString().safeSub(7)}';
 
       final cfg = await BusinessConfig.ensureLoaded(dbHelper: widget.dbHelper);
       final double resolvedTotal = checkoutResult.totalFinal > 0
@@ -736,11 +766,12 @@ class _PosScreenState extends State<PosScreen> {
       final ticketData = TicketPrintData.fromBusinessConfig(
         config: cfg,
         fallbackNegocioNombre: widget.nombreNegocio,
+        esCopia: false,
         folio: folioTicket,
         fecha: DateTime.now(),
-        cajero: widget.authController.currentUser?.nombre ?? widget.usuarioId,
+        cajero: _currentCashierLabel,
         turnoId: activeShiftId,
-        clienteNombre: widget.cartController.selectedClientName,
+        clienteNombre: currentClientNameSnapshot,
         items: currentItemsSnapshot,
         subtotal: currentSubtotal,
         descuentoTotal: currentDescuento,
@@ -751,6 +782,7 @@ class _PosScreenState extends State<PosScreen> {
             : [
                 PaymentMethodBreakdown(metodo: 'Liquidado', monto: resolvedTotal),
               ],
+        montoRecibido: checkoutResult.montoRecibido,
         cambio: checkoutResult.cambio,
         notasTicket: checkoutResult.notasTicket,
       );
@@ -1101,7 +1133,11 @@ class _PosScreenState extends State<PosScreen> {
 
   Future<void> _openCashMovement() async {
     if (!widget.shiftController.hasActiveShift) {
-      final opened = await OpenShiftDialog.show(context, widget.shiftController);
+      final opened = await OpenShiftDialog.show(
+        context,
+        widget.shiftController,
+        usuarioId: _currentCashierLabel,
+      );
       if (!opened) return;
     }
     if (mounted) {

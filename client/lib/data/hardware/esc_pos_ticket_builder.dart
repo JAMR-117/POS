@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:typed_data';
 import '../../core/string_utils.dart';
 import '../local/business_config.dart';
@@ -10,6 +9,50 @@ enum PaperSize {
 
   final int maxChars;
   const PaperSize(this.maxChars);
+}
+
+/// Tabla de códigos ESC/POS para impresión real de acentos y caracteres en español.
+enum EscPosCodePage {
+  cp850(
+    key: 'CP850',
+    displayLabel: 'CP850 (Multilingüe - Recomendado)',
+    selectCommand: [0x1B, 0x74, 0x02], // ESC t 2
+  ),
+  wpc1252(
+    key: 'WPC1252',
+    displayLabel: 'WPC1252 (Windows Latin-1)',
+    selectCommand: [0x1B, 0x74, 0x10], // ESC t 16
+  ),
+  ascii(
+    key: 'ASCII',
+    displayLabel: 'ASCII sin acentos (Solo impresoras muy antiguas)',
+    selectCommand: [0x1B, 0x74, 0x00], // ESC t 0
+  );
+
+  final String key;
+  final String displayLabel;
+  final List<int> selectCommand;
+
+  const EscPosCodePage({
+    required this.key,
+    required this.displayLabel,
+    required this.selectCommand,
+  });
+
+  static EscPosCodePage fromKey(String? raw) {
+    final norm = (raw ?? '').trim().toUpperCase();
+    switch (norm) {
+      case 'WPC1252':
+      case 'CP1252':
+      case 'LATIN1':
+        return EscPosCodePage.wpc1252;
+      case 'ASCII':
+        return EscPosCodePage.ascii;
+      case 'CP850':
+      default:
+        return EscPosCodePage.cp850;
+    }
+  }
 }
 
 /// Datos requeridos para imprimir el comprobante de venta físico
@@ -31,11 +74,15 @@ class TicketPrintData {
   final double total;
   final double ajusteRedondeo;
   final List<PaymentMethodBreakdown> pagos;
+  final double? montoRecibido;
   final double cambio;
   final String piePagina;
   final String? garantia;
   final String? notasTicket;
   final String? fontFamily;
+  final String? fontSize;
+  final String? codePage;
+  final bool esCopia;
 
   // Banderas de configuración de plantilla
   final bool mostrarLogo;
@@ -66,11 +113,15 @@ class TicketPrintData {
     required this.total,
     this.ajusteRedondeo = 0.0,
     required this.pagos,
+    this.montoRecibido,
     required this.cambio,
     this.piePagina = '¡Gracias por su preferencia!',
     this.garantia,
     this.notasTicket,
     this.fontFamily,
+    this.fontSize,
+    this.codePage,
+    this.esCopia = false,
     this.mostrarLogo = true,
     this.mostrarNombre = true,
     this.mostrarContacto = true,
@@ -82,8 +133,8 @@ class TicketPrintData {
     this.mostrarCodigoBarras = true,
   });
 
-  /// Fábrica centralizada que garantiza que Ticket Térmico y Cotización lean
-  /// exactamente la misma Fuente Única de Verdad ([BusinessConfig]).
+  /// Fábrica centralizada que garantiza que Ticket Térmico, Reimpresión, Portapapeles
+  /// y Cotización lean exactamente la misma Fuente Única de Verdad ([BusinessConfig]).
   factory TicketPrintData.fromBusinessConfig({
     BusinessConfig? config,
     String? fallbackNegocioNombre,
@@ -91,6 +142,8 @@ class TicketPrintData {
     String? piePaginaOverride,
     String? garantiaOverride,
     bool? mostrarCodigoBarrasOverride,
+    String? codePageOverride,
+    bool esCopia = false,
     required String folio,
     required DateTime fecha,
     required String cajero,
@@ -102,6 +155,7 @@ class TicketPrintData {
     required double total,
     double ajusteRedondeo = 0.0,
     required List<PaymentMethodBreakdown> pagos,
+    double? montoRecibido,
     required double cambio,
     String? notasTicket,
   }) {
@@ -112,13 +166,17 @@ class TicketPrintData {
             ? fallbackNegocioNombre.trim()
             : 'CARprog');
 
+    final resolvedHeader = esCopia
+        ? (mensajeSuperiorOverride ?? '*** COPIA DE COMPROBANTE ***')
+        : (mensajeSuperiorOverride ?? cfg.ticketHeader);
+
     return TicketPrintData(
       negocioNombre: resolvedNombre,
       negocioLeyenda: cfg.negocioLeyenda,
       rfc: cfg.negocioRfc,
       direccion: cfg.negocioDireccion,
       telefono: cfg.negocioTelefono,
-      mensajeSuperior: mensajeSuperiorOverride ?? cfg.ticketHeader,
+      mensajeSuperior: resolvedHeader,
       folio: folio,
       fecha: fecha,
       cajero: cajero,
@@ -130,11 +188,15 @@ class TicketPrintData {
       total: total,
       ajusteRedondeo: ajusteRedondeo,
       pagos: pagos,
+      montoRecibido: montoRecibido,
       cambio: cambio,
       piePagina: piePaginaOverride ?? cfg.ticketFooter,
       garantia: garantiaOverride ?? cfg.ticketGarantia,
       notasTicket: notasTicket,
       fontFamily: cfg.ticketFontFamily,
+      fontSize: cfg.ticketFontSize,
+      codePage: codePageOverride ?? cfg.ticketCodePage,
+      esCopia: esCopia,
       mostrarLogo: cfg.ticketMostrarLogo,
       mostrarNombre: cfg.ticketMostrarNombre,
       mostrarContacto: cfg.ticketMostrarContacto,
@@ -148,31 +210,81 @@ class TicketPrintData {
   }
 }
 
-/// Generador binario nativo de secuencias ESC/POS y previsualización térmica
+/// Generador binario nativo de secuencias ESC/POS (con acentos reales CP850/WPC1252)
+/// y previsualización térmica en texto plano.
 class EscPosTicketBuilder {
   final PaperSize paperSize;
+  final EscPosCodePage codePage;
   final BytesBuilder _buffer = BytesBuilder();
 
   // Comandos estándar ESC/POS
   static const List<int> _escInit = [0x1B, 0x40]; // ESC @ (Inicializar)
-  static const List<int> _selectCodePage = [0x1B, 0x74, 0x10]; // ESC t 16 (WPC1252 para compatibilidad internacional)
   static const List<int> _fontA = [0x1B, 0x4D, 0x00]; // ESC M 0 (Estándar Fuente A)
   static const List<int> _fontB = [0x1B, 0x4D, 0x01]; // ESC M 1 (Condensada Fuente B)
   static const List<int> _alignLeft = [0x1B, 0x61, 0x00]; // ESC a 0
   static const List<int> _alignCenter = [0x1B, 0x61, 0x01]; // ESC a 1
-  static const List<int> _alignRight = [0x1B, 0x61, 0x02]; // ESC a 2
   static const List<int> _boldOn = [0x1B, 0x45, 0x01]; // ESC E 1
   static const List<int> _boldOff = [0x1B, 0x45, 0x00]; // ESC E 0
   static const List<int> _doubleSize = [0x1D, 0x21, 0x11]; // GS ! 0x11 (2x Alto y Ancho)
+  static const List<int> _doubleHeight = [0x1D, 0x21, 0x01]; // GS ! 0x01 (2x Alto, 1x Ancho)
   static const List<int> _normalSize = [0x1D, 0x21, 0x00]; // GS ! 0x00 (Normal)
   static const List<int> _cutPaper = [0x1D, 0x56, 0x42, 0x00]; // GS V 66 0 (Corte parcial)
   static const List<int> _openDrawer = [0x1B, 0x70, 0x00, 0x19, 0xFA]; // Pulso cajón
 
-  /// Normaliza y sanitiza texto para prevenir caracteres extraños en impresoras térmicas
-  /// de arquitectura genérica o firmware fijado en CP437/CP850.
-  static String sanitizeTextForThermal(String input) {
+  /// Mapa exacto de caracteres españoles y símbolos comunes a tabla CP850 (ESC t 2).
+  static const Map<int, int> _cp850Map = {
+    0x00E1: 0xA0, // á
+    0x00E9: 0x82, // é
+    0x00ED: 0xA1, // í
+    0x00F3: 0xA2, // ó
+    0x00FA: 0xA3, // ú
+    0x00F1: 0xA4, // ñ
+    0x00D1: 0xA5, // Ñ
+    0x00C1: 0xB5, // Á
+    0x00C9: 0x90, // É
+    0x00CD: 0xD6, // Í
+    0x00D3: 0xE0, // Ó
+    0x00DA: 0xE9, // Ú
+    0x00FC: 0x81, // ü
+    0x00DC: 0x9A, // Ü
+    0x00BF: 0xA8, // ¿
+    0x00A1: 0xAD, // ¡
+    0x00B0: 0xF8, // °
+    0x00BA: 0xA7, // º
+    0x00AA: 0xA6, // ª
+    0x00A2: 0xBD, // ¢
+    0x00A3: 0x9C, // £
+    0x00D7: 0x9E, // ×
+    0x00F7: 0xF6, // ÷
+    0x00B1: 0xF1, // ±
+    0x00E0: 0x85, // à
+    0x00E8: 0x8A, // è
+    0x00EC: 0x8D, // ì
+    0x00F2: 0x95, // ò
+    0x00F9: 0x97, // ù
+    0x00E7: 0x87, // ç
+    0x00C7: 0x80, // Ç
+  };
+
+  /// Normaliza solo comillas tipográficas y guiones largos a equivalentes de 1 byte
+  /// manteniendo intactos todos los acentos y signos españoles (`á..ú`, `ñ`, `¿`, `¡`).
+  static String normalizePunctuation(String input) {
     if (input.isEmpty) return input;
     return input
+        .replaceAll('“', '"')
+        .replaceAll('”', '"')
+        .replaceAll('‘', "'")
+        .replaceAll('’', "'")
+        .replaceAll('—', '-')
+        .replaceAll('–', '-')
+        .replaceAll('•', '*')
+        .replaceAll('\u00A0', ' ');
+  }
+
+  /// Normaliza y sanitiza texto a ASCII puro sin acentos (respaldo manual para impresoras muy antiguas).
+  static String sanitizeTextForThermal(String input) {
+    if (input.isEmpty) return input;
+    return normalizePunctuation(input)
         .replaceAll('á', 'a')
         .replaceAll('é', 'e')
         .replaceAll('í', 'i')
@@ -189,21 +301,90 @@ class EscPosTicketBuilder {
         .replaceAll('Ü', 'U')
         .replaceAll('¿', '')
         .replaceAll('¡', '')
-        .replaceAll('“', '"')
-        .replaceAll('”', '"')
-        .replaceAll('‘', "'")
-        .replaceAll('’', "'");
+        .replaceAll('°', '');
   }
 
-  EscPosTicketBuilder({this.paperSize = PaperSize.mm80});
+  /// Codifica [text] a bytes crudos ESC/POS según la tabla [codePage] seleccionada.
+  static Uint8List encodeText(String text, EscPosCodePage codePage) {
+    if (codePage == EscPosCodePage.ascii) {
+      final sanitized = sanitizeTextForThermal(text);
+      final out = BytesBuilder(copy: false);
+      for (final rune in sanitized.runes) {
+        if (rune == 0x0A || rune == 0x0D || rune == 0x09 || (rune >= 0x20 && rune <= 0x7E)) {
+          out.addByte(rune);
+        } else {
+          out.addByte(0x20);
+        }
+      }
+      return out.toBytes();
+    }
+
+    final normalized = normalizePunctuation(text);
+    final out = BytesBuilder(copy: false);
+
+    if (codePage == EscPosCodePage.cp850) {
+      for (final rune in normalized.runes) {
+        if (rune == 0x0A || rune == 0x0D || rune == 0x09 || (rune >= 0x20 && rune <= 0x7E)) {
+          out.addByte(rune);
+        } else {
+          final mapped = _cp850Map[rune];
+          if (mapped != null) {
+            out.addByte(mapped);
+          } else {
+            // Fallback seguro para emojis u otros caracteres fuera de CP850
+            final fallback = sanitizeTextForThermal(String.fromCharCode(rune));
+            for (final fb in fallback.runes) {
+              if (fb >= 0x20 && fb <= 0x7E) {
+                out.addByte(fb);
+              }
+            }
+          }
+        }
+      }
+      return out.toBytes();
+    }
+
+    // EscPosCodePage.wpc1252 (Windows-1252 / Latin-1)
+    for (final rune in normalized.runes) {
+      if (rune == 0x0A || rune == 0x0D || rune == 0x09 || (rune >= 0x20 && rune <= 0x7E)) {
+        out.addByte(rune);
+      } else if (rune >= 0xA0 && rune <= 0xFF) {
+        out.addByte(rune);
+      } else if (rune == 0x20AC) {
+        out.addByte(0x80); // € en WPC1252
+      } else {
+        final fallback = sanitizeTextForThermal(String.fromCharCode(rune));
+        for (final fb in fallback.runes) {
+          if (fb >= 0x20 && fb <= 0x7E) {
+            out.addByte(fb);
+          }
+        }
+      }
+    }
+    return out.toBytes();
+  }
+
+  EscPosTicketBuilder({
+    this.paperSize = PaperSize.mm80,
+    this.codePage = EscPosCodePage.cp850,
+  });
+
+  EscPosCodePage _activeCodePage = EscPosCodePage.cp850;
 
   Uint8List buildTicket(TicketPrintData data, {bool openCashDrawer = false}) {
     _buffer.clear();
+    _activeCodePage = data.codePage != null && data.codePage!.trim().isNotEmpty
+        ? EscPosCodePage.fromKey(data.codePage)
+        : codePage;
 
-    // 1. Inicializar impresora y página de códigos internacional
+    // 1. Inicializar impresora y seleccionar tabla de códigos ESC/POS
     _buffer.add(_escInit);
-    _buffer.add(_selectCodePage);
-    if (data.fontFamily != null && data.fontFamily!.toLowerCase().contains('fuente b')) {
+    _buffer.add(_activeCodePage.selectCommand);
+
+    final bool useFontB =
+        (data.fontFamily != null && data.fontFamily!.toLowerCase().contains('fuente b')) ||
+            (data.fontSize != null && data.fontSize!.toLowerCase().contains('peque'));
+    if (useFontB) {
       _buffer.add(_fontB);
     } else {
       _buffer.add(_fontA);
@@ -213,23 +394,30 @@ class EscPosTicketBuilder {
       _buffer.add(_openDrawer);
     }
 
-    // 2. Encabezado del negocio (Estilo CARprog / El Gran Tlapalero)
+    // 2. Encabezado del negocio
     _buffer.add(_alignCenter);
     if (data.mostrarNombre) {
       _buffer.add(_boldOn);
-      _buffer.add(_doubleSize);
-      _writeText('${data.negocioNombre}\n');
+      _buffer.add(paperSize == PaperSize.mm58 ? _doubleHeight : _doubleSize);
+      final nameWidth = paperSize == PaperSize.mm58 ? paperSize.maxChars : (paperSize.maxChars ~/ 2);
+      for (final line in wrapText(data.negocioNombre, nameWidth)) {
+        _writeText('$line\n');
+      }
       _buffer.add(_normalSize);
       _buffer.add(_boldOff);
 
       if (data.negocioLeyenda != null && data.negocioLeyenda!.isNotEmpty) {
-        _writeText('${data.negocioLeyenda}\n');
+        for (final line in wrapText(data.negocioLeyenda!, paperSize.maxChars)) {
+          _writeText('$line\n');
+        }
       }
     }
 
     if (data.mostrarContacto) {
       if (data.direccion != null && data.direccion!.isNotEmpty) {
-        _writeText('${data.direccion}\n');
+        for (final line in wrapText(data.direccion!, paperSize.maxChars)) {
+          _writeText('$line\n');
+        }
       }
       if (data.rfc != null && data.rfc!.isNotEmpty) {
         _writeText('RFC: ${data.rfc}\n');
@@ -239,8 +427,20 @@ class EscPosTicketBuilder {
       }
     }
 
-    if (data.mensajeSuperior != null && data.mensajeSuperior!.isNotEmpty) {
-      _writeText('${data.mensajeSuperior}\n');
+    if (data.esCopia) {
+      _buffer.add(_boldOn);
+      final copyHeader = (data.mensajeSuperior != null &&
+              data.mensajeSuperior!.toUpperCase().contains('COPIA'))
+          ? data.mensajeSuperior!
+          : '*** COPIA DE COMPROBANTE ***';
+      for (final line in wrapText(copyHeader, paperSize.maxChars)) {
+        _writeText('$line\n');
+      }
+      _buffer.add(_boldOff);
+    } else if (data.mensajeSuperior != null && data.mensajeSuperior!.isNotEmpty) {
+      for (final line in wrapText(data.mensajeSuperior!, paperSize.maxChars)) {
+        _writeText('$line\n');
+      }
     }
 
     _writeDivider('=');
@@ -252,10 +452,17 @@ class EscPosTicketBuilder {
       _writeText('FECHA: ${_formatDate(data.fecha)}\n');
     }
     if (data.mostrarCliente) {
-      _writeText('CLIENTE: ${data.clienteNombre}\n');
+      for (final line in wrapText('CLIENTE: ${data.clienteNombre}', paperSize.maxChars)) {
+        _writeText('$line\n');
+      }
     }
     if (data.mostrarCajero) {
-      _writeText('CAJERO: ${data.cajero} | TURNO: ${data.turnoId.safePrefix(8)}\n');
+      for (final line in wrapText(
+        'CAJERO: ${data.cajero} | TURNO: ${data.turnoId.safePrefix(8)}',
+        paperSize.maxChars,
+      )) {
+        _writeText('$line\n');
+      }
     }
 
     _writeDivider('-');
@@ -267,17 +474,11 @@ class EscPosTicketBuilder {
 
     _writeDivider('-');
 
-    // 5. Detalle de Artículos (Clave/SKU + Descripción + Cantidad x P.U. + Total)
+    // 5. Detalle de Artículos (Clave/SKU + Descripción con acentos + Cantidad x P.U. + Total)
     for (final item in data.items) {
       final bool isGranel = (item.cantidad % 1 != 0);
       final String qtyStr = item.cantidad.toStringAsFixed(isGranel ? 3 : 0);
-      final String rawSku = (item.sku != null && item.sku!.trim().isNotEmpty)
-          ? item.sku!.trim()
-          : (item.productoId.isNotEmpty &&
-                  item.productoId != 'ART-COMUN' &&
-                  !item.productoId.startsWith('SRV-TEMP-')
-              ? item.productoId
-              : '');
+      final String rawSku = _resolveItemSku(item);
       final String skuPrefix = rawSku.isNotEmpty ? '[$rawSku] ' : '';
       final String itemLabel = item.nombre.trim().isNotEmpty ? item.nombre.trim() : item.descripcion.trim();
       final String lineTotal = '\$${item.totalLinea.toStringAsFixed(2)}';
@@ -297,13 +498,9 @@ class EscPosTicketBuilder {
     _writeDivider('-');
 
     // 6. Totales y Liquidación (con fallback seguro en caso de desfase en modelo)
-    final double effectiveTotal = (data.total > 0)
-        ? data.total
-        : (data.items.isNotEmpty
-            ? double.parse((data.subtotal - data.descuentoTotal + data.ajusteRedondeo).toStringAsFixed(2))
-            : 0.0);
+    final double effectiveTotal = _resolveEffectiveTotal(data);
 
-    _buffer.add(_alignRight);
+    _buffer.add(_alignLeft);
     _writeText('${_formatTwoColumns('SUBTOTAL:', '\$${data.subtotal.toStringAsFixed(2)}', paperSize.maxChars)}\n');
 
     if (data.mostrarDescuentosRedondeo && data.descuentoTotal > 0) {
@@ -317,24 +514,40 @@ class EscPosTicketBuilder {
       _writeText('${_formatTwoColumns('TOTAL EFECTIVO:', '\$${effectiveTotal.toStringAsFixed(2)}', paperSize.maxChars)}\n');
     }
 
+    final totalValStr = '\$${effectiveTotal.toStringAsFixed(2)}';
+    final doubleSizeCols = paperSize.maxChars ~/ 2;
+    final bool fitsDoubleSize = ('TOTAL A PAGAR: '.length + totalValStr.length) <= doubleSizeCols;
+
     _buffer.add(_boldOn);
-    _buffer.add(_doubleSize);
-    _writeText('${_formatTwoColumns('TOTAL A PAGAR:', '\$${effectiveTotal.toStringAsFixed(2)}', paperSize.maxChars ~/ 2)}\n');
+    if (fitsDoubleSize) {
+      _buffer.add(_doubleSize);
+      _writeText('${_formatTwoColumns('TOTAL A PAGAR:', totalValStr, doubleSizeCols)}\n');
+    } else {
+      _buffer.add(_doubleHeight);
+      _writeText('${_formatTwoColumns('TOTAL A PAGAR:', totalValStr, paperSize.maxChars)}\n');
+    }
     _buffer.add(_normalSize);
     _buffer.add(_boldOff);
 
     // Importe con letra
     if (data.mostrarTotalLetra) {
       _buffer.add(_alignLeft);
-      _writeText('(${numeroALetras(effectiveTotal)})\n');
+      for (final line in wrapText('(${numeroALetras(effectiveTotal)})', paperSize.maxChars)) {
+        _writeText('$line\n');
+      }
     }
 
     _writeDivider('-');
 
-    // 7. Formas de Pago y Cambio
+    // 7. Formas de Pago, Recibido y Cambio
+    _buffer.add(_alignLeft);
     for (final p in data.pagos) {
       final label = 'Forma de pago: ${p.metodo.toUpperCase()}';
       _writeText('${_formatTwoColumns(label, '\$${p.monto.toStringAsFixed(2)}', paperSize.maxChars)}\n');
+    }
+    final double? efectivoRecibido = _resolveMontoRecibido(data, effectiveTotal);
+    if (efectivoRecibido != null && efectivoRecibido > 0) {
+      _writeText('${_formatTwoColumns('RECIBIDO:', '\$${efectivoRecibido.toStringAsFixed(2)}', paperSize.maxChars)}\n');
     }
     if (data.cambio > 0) {
       _buffer.add(_boldOn);
@@ -356,13 +569,19 @@ class EscPosTicketBuilder {
 
     _writeDivider('=');
 
-    // 8. Leyendas Comerciales y Validación (Estilo Imagen IMG-20261020-WA0002)
+    // 8. Leyendas Comerciales y Validación
     _buffer.add(_alignCenter);
     if (data.garantia != null && data.garantia!.isNotEmpty) {
-      _writeText('${data.garantia}\n\n');
+      for (final line in wrapText(data.garantia!, paperSize.maxChars)) {
+        _writeText('$line\n');
+      }
+      _writeText('\n');
     }
     if (data.piePagina.isNotEmpty) {
-      _writeText('${data.piePagina}\n\n');
+      for (final line in wrapText(data.piePagina, paperSize.maxChars)) {
+        _writeText('$line\n');
+      }
+      _writeText('\n');
     }
 
     // 9. Código de Barras Folio (GS k)
@@ -379,21 +598,68 @@ class EscPosTicketBuilder {
     return _buffer.toBytes();
   }
 
+  static double _resolveEffectiveTotal(TicketPrintData data) {
+    if (data.total > 0) return data.total;
+    if (data.items.isNotEmpty) {
+      final sumFromSub = data.subtotal - data.descuentoTotal + data.ajusteRedondeo;
+      if (sumFromSub > 0) {
+        return double.parse(sumFromSub.toStringAsFixed(2));
+      }
+      final sumLines = data.items.fold<double>(0.0, (acc, it) => acc + it.totalLinea);
+      return double.parse((sumLines - data.descuentoTotal + data.ajusteRedondeo).toStringAsFixed(2));
+    }
+    return 0.0;
+  }
+
+  static double? _resolveMontoRecibido(TicketPrintData data, double effectiveTotal) {
+    if (data.montoRecibido != null && data.montoRecibido! > 0) {
+      return data.montoRecibido;
+    }
+    if (data.cambio > 0) {
+      return double.parse((effectiveTotal + data.cambio).toStringAsFixed(2));
+    }
+    return null;
+  }
+
+  static String _resolveItemSku(SaleDetailItem item) {
+    if (item.sku != null && item.sku!.trim().isNotEmpty) {
+      return item.sku!.trim();
+    }
+    if (item.productoId.isNotEmpty &&
+        item.productoId != 'ART-COMUN' &&
+        !item.productoId.startsWith('SRV-TEMP-')) {
+      return item.productoId;
+    }
+    return '';
+  }
+
   static List<String> wrapText(String text, int maxWidth) {
     if (text.isEmpty) return [];
+    final safeMax = maxWidth < 8 ? 8 : maxWidth;
     final List<String> lines = [];
     final rawLines = text.split('\n');
     for (final raw in rawLines) {
-      if (raw.length <= maxWidth) {
+      if (raw.length <= safeMax) {
         lines.add(raw);
         continue;
       }
       final words = raw.split(' ');
       String current = '';
       for (final w in words) {
+        if (w.length > safeMax) {
+          if (current.isNotEmpty) {
+            lines.add(current);
+            current = '';
+          }
+          for (int i = 0; i < w.length; i += safeMax) {
+            final end = (i + safeMax > w.length) ? w.length : i + safeMax;
+            lines.add(w.substring(i, end));
+          }
+          continue;
+        }
         if (current.isEmpty) {
           current = w;
-        } else if (current.length + 1 + w.length <= maxWidth) {
+        } else if (current.length + 1 + w.length <= safeMax) {
           current += ' $w';
         } else {
           lines.add(current);
@@ -408,16 +674,16 @@ class EscPosTicketBuilder {
   }
 
   void _writeBarcode(String text) {
-    final clean = text.replaceAll(RegExp(r'[^A-Za-z0-9\-]'), '');
+    final clean = text.replaceAll(RegExp(r'[^A-Za-z0-9\-]'), '').toUpperCase();
     if (clean.isEmpty) return;
-    final bytes = latin1.encode(clean);
+    final bytes = encodeText(clean, EscPosCodePage.ascii);
     _buffer.add([0x1D, 0x6B, 0x04]); // GS k 4 (Code 39)
     _buffer.add(bytes);
     _buffer.add([0x00]); // Null terminator
   }
 
   void _writeText(String text) {
-    _buffer.add(latin1.encode(sanitizeTextForThermal(text)));
+    _buffer.add(encodeText(text, _activeCodePage));
   }
 
   void _writeDivider(String char) {
@@ -443,16 +709,12 @@ class EscPosTicketBuilder {
     return '$d/$m/$y $h:$min';
   }
 
-  /// Genera representación de texto plano para previsualización térmica en pantalla
+  /// Genera representación de texto plano (con acentos íntegros) para previsualización
+  /// térmica en pantalla y copia al portapapeles.
   String buildPlainText(TicketPrintData data) {
     final sb = StringBuffer();
     final width = paperSize.maxChars;
-
-    final double effectiveTotal = (data.total > 0)
-        ? data.total
-        : (data.items.isNotEmpty
-            ? double.parse((data.subtotal - data.descuentoTotal + data.ajusteRedondeo).toStringAsFixed(2))
-            : 0.0);
+    final double effectiveTotal = _resolveEffectiveTotal(data);
 
     void addCentered(String text) {
       for (final line in wrapText(text, width)) {
@@ -478,36 +740,47 @@ class EscPosTicketBuilder {
       if (data.telefono != null && data.telefono!.isNotEmpty) addCentered('TEL: ${data.telefono}');
     }
 
-    if (data.mensajeSuperior != null && data.mensajeSuperior!.isNotEmpty) {
+    if (data.esCopia) {
+      final copyHeader = (data.mensajeSuperior != null &&
+              data.mensajeSuperior!.toUpperCase().contains('COPIA'))
+          ? data.mensajeSuperior!
+          : '*** COPIA DE COMPROBANTE ***';
+      addCentered(copyHeader);
+    } else if (data.mensajeSuperior != null && data.mensajeSuperior!.isNotEmpty) {
       addCentered(data.mensajeSuperior!);
     }
 
     sb.writeln('=' * width);
 
     if (data.mostrarFolioFecha) {
-      sb.writeln(_formatTwoColumns('FOLIO: ${data.folio}', _formatDate(data.fecha), width));
+      final folioLine = 'FOLIO: ${data.folio}';
+      final dateStr = _formatDate(data.fecha);
+      if (folioLine.length + 1 + dateStr.length <= width) {
+        sb.writeln(_formatTwoColumns(folioLine, dateStr, width));
+      } else {
+        sb.writeln(folioLine);
+        sb.writeln('FECHA: $dateStr');
+      }
     }
     if (data.mostrarCliente) {
-      sb.writeln('CLIENTE: ${data.clienteNombre}');
+      for (final line in wrapText('CLIENTE: ${data.clienteNombre}', width)) {
+        sb.writeln(line);
+      }
     }
     if (data.mostrarCajero) {
-      sb.writeln('CAJERO: ${data.cajero} | TURNO: ${data.turnoId}');
+      for (final line in wrapText('CAJERO: ${data.cajero} | TURNO: ${data.turnoId.safePrefix(8)}', width)) {
+        sb.writeln(line);
+      }
     }
     sb.writeln('-' * width);
 
-    sb.writeln(_formatTwoColumns('CANT  DESCRIPCION', 'TOTAL', width));
+    sb.writeln(_formatTwoColumns('CANT  DESCRIPCIÓN', 'TOTAL', width));
     sb.writeln('-' * width);
 
     for (final item in data.items) {
       final bool isGranel = (item.cantidad % 1 != 0);
       final String qtyStr = item.cantidad.toStringAsFixed(isGranel ? 3 : 0);
-      final String rawSku = (item.sku != null && item.sku!.trim().isNotEmpty)
-          ? item.sku!.trim()
-          : (item.productoId.isNotEmpty &&
-                  item.productoId != 'ART-COMUN' &&
-                  !item.productoId.startsWith('SRV-TEMP-')
-              ? item.productoId
-              : '');
+      final String rawSku = _resolveItemSku(item);
       final String skuPrefix = rawSku.isNotEmpty ? '[$rawSku] ' : '';
       final String itemLabel = item.nombre.trim().isNotEmpty ? item.nombre.trim() : item.descripcion.trim();
 
@@ -549,8 +822,12 @@ class EscPosTicketBuilder {
     for (final p in data.pagos) {
       sb.writeln(_formatTwoColumns('Forma de pago: ${p.metodo.toUpperCase()}', '\$${p.monto.toStringAsFixed(2)}', width));
     }
+    final double? efectivoRecibido = _resolveMontoRecibido(data, effectiveTotal);
+    if (efectivoRecibido != null && efectivoRecibido > 0) {
+      sb.writeln(_formatTwoColumns('RECIBIDO:', '\$${efectivoRecibido.toStringAsFixed(2)}', width));
+    }
     if (data.cambio > 0) {
-      sb.writeln(_formatTwoColumns('CAMBIO:', '\$${data.cambio.toStringAsFixed(2)}', width));
+      sb.writeln(_formatTwoColumns('CAMBIO ENTREGADO:', '\$${data.cambio.toStringAsFixed(2)}', width));
     }
     if (data.notasTicket != null && data.notasTicket!.trim().isNotEmpty) {
       sb.writeln('-' * width);

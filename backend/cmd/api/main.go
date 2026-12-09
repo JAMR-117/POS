@@ -247,6 +247,7 @@ func main() {
 
 		// Rutas de Impresión Térmica Física (Puente Local / Network)
 		r.Get("/printers", printerHandler.GetPrinters)
+		r.Get("/printer/status", printerHandler.GetPrinterStatus)
 		r.Get("/devices", printerHandler.GetDevices)
 		r.Post("/print", printerHandler.Print)
 

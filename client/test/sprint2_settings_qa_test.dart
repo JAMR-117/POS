@@ -30,11 +30,6 @@ class FakePrinterService extends PrinterService {
   Future<List<String>> fetchInstalledPrinters() async {
     return ['POS-80-Thermal', 'EPSON TM-T20', 'Microsoft Print to PDF'];
   }
-
-  @override
-  Future<PrintResult> printTestPage() async {
-    return const PrintResult(success: true, message: 'Ticket de prueba enviado con éxito.');
-  }
 }
 
 class FakeSalesRepository extends SalesRepository {}
@@ -206,8 +201,13 @@ void main() {
         await tester.enterText(phoneField, '555-987-6543');
         await pumpFrames(tester);
 
-        // 2. Pestaña 2: Reglas y Mayoreo -> Modificar Umbral de Mayoreo a 8.0 piezas
+        // 2. Pestaña 2: Reglas y Mayoreo -> Activar Mayoreo Auto y modificar Umbral a 8.0 piezas
         await tester.tap(find.text('2. Reglas y Mayoreo'), warnIfMissed: false);
+        await pumpFrames(tester);
+
+        final mayoreoSwitch = find.text('Aplicar precio de mayoreo automáticamente por volumen');
+        expect(mayoreoSwitch, findsOneWidget);
+        await tester.tap(mayoreoSwitch, warnIfMissed: false);
         await pumpFrames(tester);
 
         final umbralField = find.byWidgetPredicate((w) => w is TextField && (w.decoration?.labelText?.contains('Cantidad Mínima') ?? false));
@@ -253,10 +253,8 @@ void main() {
         await tester.tap(detectBtn, warnIfMissed: false);
         await pumpFrames(tester);
 
-        final testPrintBtn = find.text('🖨️ Imprimir Página de Prueba');
-        expect(testPrintBtn, findsOneWidget);
-        await tester.tap(testPrintBtn, warnIfMissed: false);
-        await pumpFrames(tester);
+        expect(find.textContaining('Imprimir Ticket de Prueba'), findsNothing);
+        expect(find.textContaining('Imprimir Página de Prueba'), findsNothing);
 
         // 5. Pestaña 5: Cajeros y Permisos (RBAC Profesional según Cajeros.png)
         await tester.tap(find.text('5. Cajeros y Permisos'), warnIfMissed: false);
@@ -275,7 +273,7 @@ void main() {
         await pumpFrames(tester);
 
         // 7. EJECUTAR ACCIÓN MAESTRA: Presionar Botón Único de Guardar Configuración
-        final saveButton = find.text('💾 Guardar Configuración').first;
+        final saveButton = find.text('Guardar').first;
         expect(saveButton, findsOneWidget);
         await tester.tap(saveButton);
         await pumpFrames(tester, count: 12);

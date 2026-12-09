@@ -100,6 +100,7 @@ void main() {
     });
 
     test('Aplica automáticamente precio de mayoreo al cruzar umbral de volumen', () {
+      cart.setMayoreoConfig(autoEnabled: true, umbral: 10.0);
       // Agregamos 10 piezas de llave Alba (umbral mayoreo = 10 piezas a $10.00)
       cart.addProduct(llaveAlba, quantity: 10.0);
 

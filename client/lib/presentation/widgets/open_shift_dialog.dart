@@ -43,6 +43,7 @@ class _OpenShiftDialogState extends State<OpenShiftDialog> {
   String? _error;
 
   Future<void> _handleOpen() async {
+    if (_isProcessing) return;
     final amount = double.tryParse(_amountController.text) ?? -1.0;
     if (amount < 0) {
       setState(() => _error = 'Ingrese un monto válido.');

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/string_utils.dart';
 import '../../core/utils/responsive_layout.dart';
 import '../../data/local/business_config.dart';
 import '../../data/local/models.dart';
@@ -9,16 +10,20 @@ import 'dart:async';
 
 /// Resultado detallado de la liquidación de la venta
 class CheckoutResult {
+  final String? folioTicket;
   final double cambio;
   final double ajusteRedondeo;
   final double totalFinal;
+  final double? montoRecibido;
   final List<PaymentMethodBreakdown> pagos;
   final String? notasTicket;
 
   const CheckoutResult({
+    this.folioTicket,
     required this.cambio,
     this.ajusteRedondeo = 0.0,
     required this.totalFinal,
+    this.montoRecibido,
     this.pagos = const [],
     this.notasTicket,
   });
@@ -212,6 +217,8 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
     final double finalTotalToPay = _effectiveTotalDue;
     final double finalChangeExpected = _change;
     final double finalAjusteRedondeo = _ajusteRedondeo;
+    final double finalMontoRecibido = _totalPaid;
+    final String folioTicket = 'TK-${DateTime.now().millisecondsSinceEpoch.toString().safeSub(7)}';
     final rawNotas = _notesController.text.trim();
     final String? notasParam = rawNotas.isNotEmpty ? rawNotas : null;
 
@@ -219,6 +226,7 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
       final cambioEntregado = await widget.cartController.checkout(
         pagos: pagos,
         corteCajaId: widget.corteCajaId,
+        folioTicket: folioTicket,
         totalRecibidoEfectivo: _cashPaid > 0 ? _cashPaid : null,
         ajusteRedondeo: _ajusteRedondeo,
         notasTicket: notasParam,
@@ -227,9 +235,11 @@ class _CheckoutDialogState extends State<CheckoutDialog> {
       if (mounted) {
         Navigator.of(context).pop(
           CheckoutResult(
+            folioTicket: folioTicket,
             cambio: cambioEntregado > 0 ? cambioEntregado : finalChangeExpected,
             ajusteRedondeo: finalAjusteRedondeo,
             totalFinal: finalTotalToPay,
+            montoRecibido: finalMontoRecibido,
             pagos: pagos,
             notasTicket: notasParam,
           ),

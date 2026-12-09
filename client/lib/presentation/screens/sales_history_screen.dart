@@ -512,6 +512,21 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
     }
   }
 
+  List<PaymentMethodBreakdown> _extractSalePayments(SaleRecord sale) {
+    final List<PaymentMethodBreakdown> parsed = [];
+    for (final entry in sale.pagosDesglose) {
+      if (entry is Map) {
+        final metodo = (entry['metodo'] ?? '').toString().trim();
+        final monto = (entry['monto'] as num?)?.toDouble() ?? 0.0;
+        if (metodo.isNotEmpty && monto > 0) {
+          parsed.add(PaymentMethodBreakdown(metodo: metodo, monto: monto));
+        }
+      }
+    }
+    if (parsed.isNotEmpty) return parsed;
+    return [PaymentMethodBreakdown(metodo: sale.primaryPaymentMethod, monto: sale.total)];
+  }
+
   Future<void> _reprintTicket(SaleRecord sale, List<SaleDetailItem> details) async {
     if (widget.printerService == null) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -521,11 +536,18 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
     }
 
     final cfg = await BusinessConfig.ensureLoaded();
+    final pagos = _extractSalePayments(sale);
+    final totalPagado = pagos.fold<double>(0.0, (acc, p) => acc + p.monto);
+    final double cambioReal = totalPagado > sale.total
+        ? double.parse((totalPagado - sale.total).toStringAsFixed(2))
+        : 0.0;
+
     final ticketData = TicketPrintData.fromBusinessConfig(
       config: cfg,
-      mensajeSuperiorOverride: '*** REIMPRESIÓN DE COMPROBANTE ***',
-      folio: '${sale.folioTicket} (COPIA)',
-      fecha: sale.fechaVenta,
+      esCopia: true,
+      mensajeSuperiorOverride: '*** COPIA DE COMPROBANTE ***',
+      folio: sale.folioTicket,
+      fecha: sale.fechaVentaLocal,
       cajero: sale.cajero.isNotEmpty ? sale.cajero : (widget.authController.currentUser?.nombre ?? 'Cajero'),
       turnoId: sale.corteCajaId.isNotEmpty ? sale.corteCajaId : 'HISTORIAL',
       clienteNombre: sale.clienteNombre,
@@ -534,8 +556,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
       descuentoTotal: sale.descuentoTotal,
       total: sale.total,
       ajusteRedondeo: sale.ajusteRedondeo,
-      pagos: [PaymentMethodBreakdown(metodo: sale.primaryPaymentMethod, monto: sale.total)],
-      cambio: 0.0,
+      pagos: pagos,
+      montoRecibido: totalPagado > 0 ? totalPagado : null,
+      cambio: cambioReal,
       notasTicket: sale.notasTicket,
     );
 
@@ -548,9 +571,16 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
   /// Genera texto estructurado del ticket (negocio, folio, fecha, partidas con Clave/SKU + P.U. + total)
   /// y lo copia al portapapeles tanto en móvil como en escritorio.
   Future<void> _copyTicketToClipboard(SaleRecord sale, List<SaleDetailItem> details) async {
-    final cfg = BusinessConfig.current;
+    final cfg = await BusinessConfig.ensureLoaded();
+    final pagos = _extractSalePayments(sale);
+    final totalPagado = pagos.fold<double>(0.0, (acc, p) => acc + p.monto);
+    final double cambioReal = totalPagado > sale.total
+        ? double.parse((totalPagado - sale.total).toStringAsFixed(2))
+        : 0.0;
+
     final ticketData = TicketPrintData.fromBusinessConfig(
       config: cfg,
+      esCopia: false,
       folio: sale.folioTicket,
       fecha: sale.fechaVentaLocal,
       cajero: sale.cajero.isNotEmpty ? sale.cajero : (widget.authController.currentUser?.nombre ?? 'Cajero'),
@@ -561,11 +591,16 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> with SingleTick
       descuentoTotal: sale.descuentoTotal,
       total: sale.total,
       ajusteRedondeo: sale.ajusteRedondeo,
-      pagos: [PaymentMethodBreakdown(metodo: sale.primaryPaymentMethod, monto: sale.total)],
-      cambio: 0.0,
+      pagos: pagos,
+      montoRecibido: totalPagado > 0 ? totalPagado : null,
+      cambio: cambioReal,
       notasTicket: sale.notasTicket,
     );
-    final plainText = EscPosTicketBuilder(paperSize: PaperSize.mm80).buildPlainText(ticketData);
+    final paperSize = cfg.ticketAnchoPapel == '58mm' ? PaperSize.mm58 : PaperSize.mm80;
+    final plainText = EscPosTicketBuilder(
+      paperSize: paperSize,
+      codePage: EscPosCodePage.fromKey(cfg.ticketCodePage),
+    ).buildPlainText(ticketData);
     await Clipboard.setData(ClipboardData(text: plainText));
 
     if (mounted) {

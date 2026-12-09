@@ -5,16 +5,33 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 )
+
+// PrinterOfflineError indica que la impresora está desconectada/fuera de línea
+// y que NO se envió ningún trabajo al spooler del SO.
+type PrinterOfflineError struct {
+	Reason string
+}
+
+func (e *PrinterOfflineError) Error() string {
+	return e.Reason
+}
+
+func IsPrinterOfflineError(err error) bool {
+	var offlineErr *PrinterOfflineError
+	return errors.As(err, &offlineErr)
+}
 
 type PrintRequest struct {
 	PrinterType    string `json:"printer_type"` // "windows_spooler" | "network"
@@ -27,7 +44,13 @@ type PrintRequest struct {
 
 type PrintResponse struct {
 	Success bool   `json:"success"`
+	Offline bool   `json:"offline,omitempty"`
 	Message string `json:"message"`
+}
+
+type PrinterStatusResponse struct {
+	Online bool   `json:"online"`
+	Reason string `json:"reason"`
 }
 
 type DeviceStatusResponse struct {
@@ -42,6 +65,7 @@ type DeviceStatusResponse struct {
 var (
 	winspool             *syscall.LazyDLL
 	procOpenPrinter      *syscall.LazyProc
+	procGetPrinter       *syscall.LazyProc
 	procStartDocPrinter  *syscall.LazyProc
 	procStartPagePrinter *syscall.LazyProc
 	procWritePrinter     *syscall.LazyProc
@@ -50,10 +74,47 @@ var (
 	procClosePrinter     *syscall.LazyProc
 )
 
+const (
+	printerAttributeWorkOffline   uint32 = 0x00000400
+	printerStatusPaused           uint32 = 0x00000001
+	printerStatusError            uint32 = 0x00000002
+	printerStatusPaperJam         uint32 = 0x00000008
+	printerStatusPaperOut         uint32 = 0x00000010
+	printerStatusOffline          uint32 = 0x00000080
+	printerStatusNotAvailable     uint32 = 0x00001000
+	printerStatusUserIntervention uint32 = 0x00100000
+	printerStatusDoorOpen         uint32 = 0x00400000
+)
+
+type printerInfo2 struct {
+	ServerName         *uint16
+	PrinterName        *uint16
+	ShareName          *uint16
+	PortName           *uint16
+	DriverName         *uint16
+	Comment            *uint16
+	Location           *uint16
+	DevMode            uintptr
+	SepFile            *uint16
+	PrintProcessor     *uint16
+	Datatype           *uint16
+	Parameters         *uint16
+	SecurityDescriptor uintptr
+	Attributes         uint32
+	Priority           uint32
+	DefaultPriority    uint32
+	StartTime          uint32
+	UntilTime          uint32
+	Status             uint32
+	Jobs               uint32
+	AveragePPM         uint32
+}
+
 func init() {
 	if runtime.GOOS == "windows" {
 		winspool = syscall.NewLazyDLL("winspool.drv")
 		procOpenPrinter = winspool.NewProc("OpenPrinterW")
+		procGetPrinter = winspool.NewProc("GetPrinterW")
 		procStartDocPrinter = winspool.NewProc("StartDocPrinterW")
 		procStartPagePrinter = winspool.NewProc("StartPagePrinter")
 		procWritePrinter = winspool.NewProc("WritePrinter")
@@ -187,7 +248,91 @@ func GetAvailableSerialPorts() []string {
 	return ports
 }
 
-// PrintRaw envía bytes a la impresora especificada
+// CheckPrinterStatus verifica si la impresora está conectada y lista ANTES de encolar en el SO.
+func CheckPrinterStatus(printerType, printerName, address string, port int) (bool, string) {
+	if printerType == "network" {
+		if port <= 0 {
+			port = 9100
+		}
+		if strings.TrimSpace(address) == "" {
+			return false, "Dirección IP de impresora de red no especificada"
+		}
+		addr := net.JoinHostPort(strings.TrimSpace(address), fmt.Sprintf("%d", port))
+		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		if err != nil {
+			return false, fmt.Sprintf("Impresora de red desconectada (%s)", addr)
+		}
+		_ = conn.Close()
+		return true, "Impresora de red en línea"
+	}
+
+	if runtime.GOOS != "windows" {
+		return false, "Spooler de Windows no disponible en este SO"
+	}
+	name := strings.TrimSpace(printerName)
+	if name == "" {
+		return false, "Nombre de impresora no especificado"
+	}
+
+	pNamePtr, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return false, "Nombre de impresora inválido"
+	}
+
+	var hPrinter uintptr
+	r1, _, _ := procOpenPrinter.Call(
+		uintptr(unsafe.Pointer(pNamePtr)),
+		uintptr(unsafe.Pointer(&hPrinter)),
+		0,
+	)
+	if r1 == 0 {
+		return false, fmt.Sprintf("Impresora '%s' no encontrada o desconectada", name)
+	}
+	defer procClosePrinter.Call(hPrinter)
+
+	return checkWindowsPrinterHandleOnline(hPrinter, name)
+}
+
+func checkWindowsPrinterHandleOnline(hPrinter uintptr, printerName string) (bool, string) {
+	var needed uint32
+	_, _, _ = procGetPrinter.Call(hPrinter, 2, 0, 0, uintptr(unsafe.Pointer(&needed)))
+	if needed == 0 {
+		return false, fmt.Sprintf("No se pudo consultar el estado de '%s'", printerName)
+	}
+
+	buf := make([]byte, needed)
+	r1, _, _ := procGetPrinter.Call(
+		hPrinter,
+		2,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(needed),
+		uintptr(unsafe.Pointer(&needed)),
+	)
+	if r1 == 0 {
+		return false, fmt.Sprintf("No se pudo leer el estado de '%s'", printerName)
+	}
+
+	info := (*printerInfo2)(unsafe.Pointer(&buf[0]))
+	if info.Attributes&printerAttributeWorkOffline != 0 {
+		return false, fmt.Sprintf("Impresora '%s' sin conexión (WorkOffline)", printerName)
+	}
+
+	offlineMask := printerStatusOffline |
+		printerStatusError |
+		printerStatusNotAvailable |
+		printerStatusPaused |
+		printerStatusPaperJam |
+		printerStatusPaperOut |
+		printerStatusDoorOpen |
+		printerStatusUserIntervention
+	if info.Status&offlineMask != 0 {
+		return false, fmt.Sprintf("Impresora '%s' desconectada o con error (status=0x%X)", printerName, info.Status)
+	}
+
+	return true, "Impresora en línea"
+}
+
+// PrintRaw envía bytes a la impresora especificada sin encolar trabajos si está desconectada.
 func PrintRaw(req PrintRequest) error {
 	var data []byte
 
@@ -209,30 +354,30 @@ func PrintRaw(req PrintRequest) error {
 			port = 9100
 		}
 		if req.Address == "" {
-			return fmt.Errorf("dirección IP de red no especificada")
+			return &PrinterOfflineError{Reason: "dirección IP de red no especificada"}
 		}
 		addr := net.JoinHostPort(req.Address, fmt.Sprintf("%d", port))
-		conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 		if err != nil {
-			return fmt.Errorf("no se pudo conectar a impresora de red (%s): %w", addr, err)
+			return &PrinterOfflineError{Reason: fmt.Sprintf("impresora de red desconectada (%s): %v", addr, err)}
 		}
 		defer conn.Close()
 
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 		_, err = conn.Write(data)
 		if err != nil {
-			return fmt.Errorf("falla al transmitir bytes a la impresora: %w", err)
+			return &PrinterOfflineError{Reason: fmt.Sprintf("falla al transmitir bytes a la impresora: %v", err)}
 		}
 		return nil
 	}
 
 	// Tipo: "windows_spooler"
 	if runtime.GOOS != "windows" {
-		return fmt.Errorf("impresora windows_spooler solo está soportada en Windows")
+		return &PrinterOfflineError{Reason: "impresora windows_spooler solo está soportada en Windows"}
 	}
 
-	if req.PrinterName == "" {
-		return fmt.Errorf("nombre de impresora no especificado")
+	if strings.TrimSpace(req.PrinterName) == "" {
+		return &PrinterOfflineError{Reason: "nombre de impresora no especificado"}
 	}
 
 	return printToWindowsSpooler(req.PrinterName, data)
@@ -255,9 +400,14 @@ func printToWindowsSpooler(printerName string, data []byte) error {
 		0,
 	)
 	if r1 == 0 {
-		return fmt.Errorf("OpenPrinter falló para '%s': %w", printerName, err)
+		return &PrinterOfflineError{Reason: fmt.Sprintf("Impresora '%s' no disponible: %v", printerName, err)}
 	}
 	defer procClosePrinter.Call(hPrinter)
+
+	// Regla estricta: si la impresora está desconectada/offline, NO enviar trabajo al spooler del SO.
+	if online, reason := checkWindowsPrinterHandleOnline(hPrinter, printerName); !online {
+		return &PrinterOfflineError{Reason: reason}
+	}
 
 	docName, _ := syscall.UTF16PtrFromString("POS Ticket Cerrajería")
 	dataType, _ := syscall.UTF16PtrFromString("RAW")
@@ -279,15 +429,23 @@ func printToWindowsSpooler(printerName string, data []byte) error {
 	procStartPagePrinter.Call(hPrinter)
 	defer procEndPagePrinter.Call(hPrinter)
 
-	var bytesWritten uint32
-	r1, _, err = procWritePrinter.Call(
-		hPrinter,
-		uintptr(unsafe.Pointer(&data[0])),
-		uintptr(len(data)),
-		uintptr(unsafe.Pointer(&bytesWritten)),
-	)
-	if r1 == 0 {
-		return fmt.Errorf("WritePrinter falló al enviar %d bytes: %w", len(data), err)
+	// Enviar todos los bytes RAW intactos sin recodificar (preserva CP850/WPC1252 > 0x7F)
+	offset := 0
+	for offset < len(data) {
+		var bytesWritten uint32
+		r1, _, err = procWritePrinter.Call(
+			hPrinter,
+			uintptr(unsafe.Pointer(&data[offset])),
+			uintptr(len(data)-offset),
+			uintptr(unsafe.Pointer(&bytesWritten)),
+		)
+		if r1 == 0 {
+			return fmt.Errorf("WritePrinter falló tras %d/%d bytes: %w", offset, len(data), err)
+		}
+		if bytesWritten == 0 {
+			return fmt.Errorf("WritePrinter escribió 0 bytes en desplazamiento %d/%d", offset, len(data))
+		}
+		offset += int(bytesWritten)
 	}
 
 	return nil
@@ -326,6 +484,23 @@ func (h *Handler) GetDevices(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func (h *Handler) GetPrinterStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	pType := strings.TrimSpace(r.URL.Query().Get("type"))
+	if pType == "" {
+		pType = "windows_spooler"
+	}
+	pName := r.URL.Query().Get("name")
+	address := r.URL.Query().Get("address")
+	port, _ := strconv.Atoi(r.URL.Query().Get("port"))
+
+	online, reason := CheckPrinterStatus(pType, pName, address, port)
+	_ = json.NewEncoder(w).Encode(PrinterStatusResponse{
+		Online: online,
+		Reason: reason,
+	})
+}
+
 func (h *Handler) Print(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	var req PrintRequest
@@ -337,6 +512,15 @@ func (h *Handler) Print(w http.ResponseWriter, r *http.Request) {
 
 	err := PrintRaw(req)
 	if err != nil {
+		if IsPrinterOfflineError(err) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(PrintResponse{
+				Success: false,
+				Offline: true,
+				Message: err.Error(),
+			})
+			return
+		}
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(PrintResponse{Success: false, Message: err.Error()})
 		return

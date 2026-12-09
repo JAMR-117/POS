@@ -89,11 +89,6 @@ class FakePrinterService extends PrinterService {
     printedTickets.add(data);
     return const PrintResult(success: true, message: 'Impreso correctamente');
   }
-
-  @override
-  Future<PrintResult> printTestPage() async {
-    return const PrintResult(success: true, message: 'Ticket de prueba enviado.');
-  }
 }
 
 class FakeUserRepository extends UserRepository {

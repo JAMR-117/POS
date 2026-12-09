@@ -31,8 +31,9 @@ extension SafeStringExtension on String {
 /// Convierte un monto numérico a su representación en letra en Pesos Mexicanos (M.N.)
 String numeroALetras(double monto) {
   if (monto < 0) return 'MENOS ${numeroALetras(-monto)}';
-  final int entero = monto.floor();
-  final int centavos = ((monto - entero) * 100).round();
+  final int totalCents = (monto * 100).round();
+  final int entero = totalCents ~/ 100;
+  final int centavos = totalCents % 100;
   final String centavosStr = centavos.toString().padLeft(2, '0');
 
   if (entero == 0) {
@@ -112,8 +113,13 @@ String _convertirDecenas(int n) {
     ];
     return basicos[n];
   }
+  if (n == 16) return 'DIECISÉIS';
   if (n < 20) return 'DIECI${_convertirDecenas(n - 10)}';
   if (n == 20) return 'VEINTE';
+  if (n == 21) return 'VEINTIÚN';
+  if (n == 22) return 'VEINTIDÓS';
+  if (n == 23) return 'VEINTITRÉS';
+  if (n == 26) return 'VEINTISÉIS';
   if (n < 30) return 'VEINTI${_convertirDecenas(n - 20)}';
 
   final decenas = [
